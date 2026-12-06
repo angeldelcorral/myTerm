@@ -4,6 +4,8 @@ use winit::window::{Icon, WindowAttributes};
 
 /// Wayland `app_id` / X11 class. Must match `Icon=` and `StartupWMClass=` in
 /// `packaging/linux/myterm.desktop`, which is how Linux desktops pick the icon.
+// Only the Linux window setup and the tests read it; other platforms skip it.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 pub const APP_ID: &str = "myterm";
 
 const ICON_SIZE: u32 = 64;

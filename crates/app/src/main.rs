@@ -277,7 +277,7 @@ impl App {
             return;
         };
         let (grid, cursor) = terminal.snapshot();
-        if self.welcome {
+        let retry = if self.welcome {
             let shell = self.config.resolved_shell();
             let path = Config::default_path();
             let screen = myterm_core::welcome::render(
@@ -287,18 +287,22 @@ impl App {
                 grid.cols(),
                 grid.rows(),
             );
-            renderer.render(&screen, (usize::MAX, 0));
-            return;
-        }
-        match (&self.setup, &self.picker) {
-            (Some(menu), _) => {
-                renderer.render(&menu.render(grid.cols(), grid.rows()), (usize::MAX, 0));
-            }
-            (None, Some(picker)) => {
+            renderer.render(&screen, (usize::MAX, 0))
+        } else {
+            match (&self.setup, &self.picker) {
+                (Some(menu), _) => {
+                    renderer.render(&menu.render(grid.cols(), grid.rows()), (usize::MAX, 0))
+                }
                 // Off-screen cursor row hides the block cursor behind the menu.
-                renderer.render(&picker.render(grid.cols(), grid.rows()), (usize::MAX, 0));
+                (None, Some(picker)) => {
+                    renderer.render(&picker.render(grid.cols(), grid.rows()), (usize::MAX, 0))
+                }
+                (None, None) => renderer.render(&grid, cursor),
             }
-            (None, None) => renderer.render(&grid, cursor),
+        };
+        // The surface was recreated and nothing was painted: draw again.
+        if retry {
+            self.request_redraw();
         }
     }
 

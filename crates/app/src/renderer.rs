@@ -104,6 +104,8 @@ pub struct Renderer {
     queue: wgpu::Queue,
     config: SurfaceConfiguration,
     size: PhysicalSize<u32>,
+    /// Frames in a row that could not be acquired; see [`MAX_FRAME_RETRIES`].
+    failed_frames: u8,
     font_system: FontSystem,
     /// Resolved font family; `None` means the generic monospace family.
     font_family: Option<String>,
@@ -200,6 +202,7 @@ impl Renderer {
             TextRenderer::new(&mut atlas, &device, MultisampleState::default(), None);
 
         Ok(Self {
+            failed_frames: 0,
             surface,
             device,
             queue,
@@ -240,22 +243,29 @@ impl Renderer {
     }
 
     /// Paint one frame of `grid` and the block cursor at `cursor` (row, col).
-    pub fn render(&mut self, grid: &Grid, cursor: (usize, usize)) {
-        let frame = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(frame) => frame,
-            CurrentSurfaceTexture::Suboptimal(frame) => {
-                self.reconfigure();
+    ///
+    /// Returns `true` when the surface had to be recreated and the caller
+    /// should request another redraw, because nothing was painted.
+    pub fn render(&mut self, grid: &Grid, cursor: (usize, usize)) -> bool {
+        let status = self.surface.get_current_texture();
+        let action = recovery(&status);
+        let frame = match status {
+            CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
             }
-            CurrentSurfaceTexture::Outdated => {
-                self.reconfigure();
-                return;
+            _ => {
+                if action == Recovery::ReconfigureAndRetry {
+                    self.reconfigure();
+                    self.failed_frames = self.failed_frames.saturating_add(1);
+                    return should_retry(self.failed_frames);
+                }
+                return false;
             }
-            CurrentSurfaceTexture::Timeout
-            | CurrentSurfaceTexture::Occluded
-            | CurrentSurfaceTexture::Lost
-            | CurrentSurfaceTexture::Validation => return,
         };
+        self.failed_frames = 0;
+        if action == Recovery::DrawThenReconfigure {
+            self.reconfigure();
+        }
 
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
         let mut encoder = self
@@ -407,6 +417,7 @@ impl Renderer {
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
         self.atlas.trim();
+        false
     }
 
     fn cell_color(&self, attrs: CellAttrs) -> GpuColor {
@@ -493,6 +504,40 @@ pub fn grid_size(size: PhysicalSize<u32>, cell: (f32, f32)) -> (u16, u16) {
     (cols as u16, rows as u16)
 }
 
+/// What to do with the result of acquiring the next frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    /// Draw into the acquired frame.
+    Draw,
+    /// Draw, then reconfigure the surface for the next frame.
+    DrawThenReconfigure,
+    /// No frame: reconfigure the surface and ask for another redraw.
+    ReconfigureAndRetry,
+    /// No frame, nothing to fix (the window is hidden or the GPU is busy).
+    Skip,
+}
+
+/// Consecutive failed frames after which we stop asking for a redraw, so a
+/// surface that never recovers cannot spin the event loop.
+const MAX_FRAME_RETRIES: u8 = 3;
+
+fn recovery(status: &CurrentSurfaceTexture) -> Recovery {
+    match status {
+        CurrentSurfaceTexture::Success(_) => Recovery::Draw,
+        CurrentSurfaceTexture::Suboptimal(_) => Recovery::DrawThenReconfigure,
+        CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost => {
+            Recovery::ReconfigureAndRetry
+        }
+        CurrentSurfaceTexture::Timeout
+        | CurrentSurfaceTexture::Occluded
+        | CurrentSurfaceTexture::Validation => Recovery::Skip,
+    }
+}
+
+fn should_retry(failed_frames: u8) -> bool {
+    (1..=MAX_FRAME_RETRIES).contains(&failed_frames)
+}
+
 #[cfg(test)]
 mod tests {
     use super::srgb_to_linear;
@@ -539,5 +584,41 @@ mod font_tests {
     #[test]
     fn no_installed_candidate_means_generic_monospace() {
         assert_eq!(resolve_font_family("Nope", only(&[])), None);
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn lost_and_outdated_surfaces_are_reconfigured_and_retried() {
+        assert_eq!(
+            recovery(&CurrentSurfaceTexture::Lost),
+            Recovery::ReconfigureAndRetry
+        );
+        assert_eq!(
+            recovery(&CurrentSurfaceTexture::Outdated),
+            Recovery::ReconfigureAndRetry
+        );
+    }
+
+    #[test]
+    fn hidden_or_busy_surfaces_are_skipped_without_retry() {
+        for status in [
+            CurrentSurfaceTexture::Timeout,
+            CurrentSurfaceTexture::Occluded,
+            CurrentSurfaceTexture::Validation,
+        ] {
+            assert_eq!(recovery(&status), Recovery::Skip);
+        }
+    }
+
+    #[test]
+    fn retries_are_bounded() {
+        assert!(should_retry(1));
+        assert!(should_retry(MAX_FRAME_RETRIES));
+        assert!(!should_retry(MAX_FRAME_RETRIES + 1));
+        assert!(!should_retry(0));
     }
 }

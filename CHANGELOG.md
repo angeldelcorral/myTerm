@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A lost or outdated GPU surface is now reconfigured and redrawn instead of
+  leaving the window blank.
 - Private CSI sequences, truncated UTF-8 and unterminated OSC strings no longer
   corrupt the output that follows; resizing smaller keeps the prompt visible.
 - Ctrl/Shift/Alt arrows, Home/End/Insert/Delete/PageUp/PageDown, F1-F12 and

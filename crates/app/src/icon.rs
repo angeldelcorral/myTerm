@@ -57,9 +57,14 @@ mod tests {
 
     #[test]
     fn desktop_entry_uses_the_same_identifier() {
+        // `lines()` ignores CRLF, which Git may produce when checking out on Windows.
         let desktop = include_str!("../../../packaging/linux/myterm.desktop");
-        assert!(desktop.contains(&format!("Icon={APP_ID}\n")));
-        assert!(desktop.contains(&format!("StartupWMClass={APP_ID}\n")));
-        assert!(desktop.contains(&format!("Exec={APP_ID}\n")));
+        for key in ["Icon", "StartupWMClass", "Exec"] {
+            let expected = format!("{key}={APP_ID}");
+            assert!(
+                desktop.lines().any(|line| line == expected),
+                "missing `{expected}`"
+            );
+        }
     }
 }

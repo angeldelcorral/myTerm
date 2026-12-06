@@ -1,0 +1,9 @@
+# Files that must keep LF endings on every platform (Linux runs them as-is).
+*.sh text eol=lf
+*.desktop text eol=lf
+
+# Binary assets: never touch their bytes.
+*.rgba binary
+*.ico binary
+*.icns binary
+*.png binary

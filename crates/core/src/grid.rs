@@ -356,8 +356,18 @@ impl Grid {
             line.resize(cols, Cell::default());
         }
 
+        // Shrinking: blank lines below the cursor go first, so a prompt near the
+        // top survives; only then do lines scroll off the top (the cursor
+        // follows its line).
+        let blank = vec![Cell::default(); cols];
         while self.screen.len() > rows {
+            let last = self.screen.len() - 1;
+            if last > self.cursor_row && self.screen[last] == blank {
+                self.screen.pop();
+                continue;
+            }
             let line = self.screen.remove(0);
+            self.cursor_row = self.cursor_row.saturating_sub(1);
             if self.scrollback_capacity > 0 {
                 self.scrollback.push_back(line);
                 while self.scrollback.len() > self.scrollback_capacity {
@@ -473,5 +483,60 @@ mod hardening_tests {
         assert_eq!(snapshot.cursor(), g.cursor());
         assert_eq!((snapshot.cols(), snapshot.rows()), (g.cols(), g.rows()));
         assert_eq!(snapshot.attrs, g.attrs);
+    }
+
+    fn rows_text(g: &Grid) -> Vec<String> {
+        g.screen()
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .map(|c| c.ch)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shrinking_drops_blank_lines_below_the_cursor_first() {
+        let mut g = Grid::new(10, 5, 10);
+        for (i, w) in ["aaa", "bbb"].iter().enumerate() {
+            g.set_cursor(i + 1, 1);
+            for ch in w.chars() {
+                g.put_char(ch);
+            }
+        }
+        g.set_cursor(2, 4);
+        g.resize(10, 2);
+        assert_eq!(rows_text(&g), vec!["aaa", "bbb"]);
+        assert_eq!(g.cursor(), (1, 3));
+        assert_eq!(g.scrollback_len(), 0);
+    }
+
+    #[test]
+    fn shrinking_a_full_screen_scrolls_the_top_and_follows_the_cursor() {
+        let mut g = Grid::new(10, 4, 10);
+        for (i, w) in ["aaa", "bbb", "ccc", "ddd"].iter().enumerate() {
+            g.set_cursor(i + 1, 1);
+            for ch in w.chars() {
+                g.put_char(ch);
+            }
+        }
+        g.set_cursor(4, 4);
+        g.resize(10, 2);
+        assert_eq!(rows_text(&g), vec!["ccc", "ddd"]);
+        assert_eq!(g.cursor(), (1, 3));
+        assert_eq!(g.scrollback_len(), 2);
+    }
+
+    #[test]
+    fn growing_keeps_the_cursor_on_its_line() {
+        let mut g = Grid::new(10, 2, 10);
+        g.set_cursor(2, 1);
+        g.put_char('x');
+        g.resize(10, 5);
+        assert_eq!(g.cursor(), (1, 1));
+        assert_eq!(rows_text(&g)[1], "x");
     }
 }

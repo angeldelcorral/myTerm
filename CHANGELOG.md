@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Private CSI sequences, truncated UTF-8 and unterminated OSC strings no longer
+  corrupt the output that follows; resizing smaller keeps the prompt visible.
+- Ctrl/Shift/Alt arrows, Home/End/Insert/Delete/PageUp/PageDown, F1-F12 and
+  Shift+Tab are sent to the shell; AltGr characters are typed as text.
+- Minimum supported Rust version corrected to 1.89.
 - Window never appeared: frames are now presented with `queue.present`.
 - GL fallback on GPUs without usable Vulkan (display handle passed to wgpu).
 - Background rendered too light on sRGB surfaces (clear color is now linear).

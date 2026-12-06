@@ -1,5 +1,6 @@
 //! myTerm: a fast, native, cross-platform terminal emulator.
 
+mod keys;
 mod renderer;
 mod terminal;
 
@@ -331,57 +332,15 @@ impl App {
             return;
         };
 
-        if ctrl {
-            if let Key::Character(text) = &event.logical_key {
-                if let Some(ch) = text.chars().next() {
-                    if let Some(code) = control_code(ch) {
-                        terminal.write(&[code]);
-                    }
-                }
-            }
-            return;
-        }
-
-        match &event.logical_key {
-            Key::Named(NamedKey::Enter) => terminal.write(b"\r"),
-            Key::Named(NamedKey::Backspace) => terminal.write(b"\x7f"),
-            Key::Named(NamedKey::Tab) => terminal.write(b"\t"),
-            Key::Named(NamedKey::Escape) => terminal.write(b"\x1b"),
-            Key::Named(NamedKey::ArrowUp) => terminal.write(b"\x1b[A"),
-            Key::Named(NamedKey::ArrowDown) => terminal.write(b"\x1b[B"),
-            Key::Named(NamedKey::ArrowRight) => terminal.write(b"\x1b[C"),
-            Key::Named(NamedKey::ArrowLeft) => terminal.write(b"\x1b[D"),
-            Key::Named(NamedKey::Home) => terminal.write(b"\x1b[H"),
-            Key::Named(NamedKey::End) => terminal.write(b"\x1b[F"),
-            Key::Named(NamedKey::PageUp) => terminal.write(b"\x1b[5~"),
-            Key::Named(NamedKey::PageDown) => terminal.write(b"\x1b[6~"),
-            Key::Named(NamedKey::Delete) => terminal.write(b"\x1b[3~"),
-            Key::Named(NamedKey::Insert) => terminal.write(b"\x1b[2~"),
-            _ => {
-                if let Some(text) = &event.text {
-                    terminal.write(text.as_bytes());
-                }
-            }
+        let text = event.text.as_ref().map(|t| t.as_str());
+        if let Some(bytes) = keys::encode(&event.logical_key, text, self.modifiers) {
+            terminal.write(&bytes);
         }
     }
 }
 
 fn is_character(key: &Key, wanted: char) -> bool {
     matches!(key, Key::Character(text) if text.chars().next().is_some_and(|c| c.eq_ignore_ascii_case(&wanted)))
-}
-
-fn control_code(ch: char) -> Option<u8> {
-    match ch {
-        'a'..='z' => Some(ch as u8 - b'a' + 1),
-        'A'..='Z' => Some(ch as u8 - b'A' + 1),
-        '[' => Some(0x1b),
-        '\\' => Some(0x1c),
-        ']' => Some(0x1d),
-        '^' => Some(0x1e),
-        '_' => Some(0x1f),
-        '@' | ' ' => Some(0x00),
-        _ => None,
-    }
 }
 
 impl ApplicationHandler<UserEvent> for App {

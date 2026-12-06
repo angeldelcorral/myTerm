@@ -111,6 +111,13 @@ impl VtParser {
     }
 
     fn utf8(&mut self, byte: u8) {
+        // A truncated sequence must not eat the next byte: drop the partial
+        // character and handle this byte normally (it may be an ESC).
+        if !(0x80..=0xbf).contains(&byte) {
+            self.state = State::Ground;
+            self.ground(byte);
+            return;
+        }
         if self.utf8_have < 4 {
             self.utf8_buf[self.utf8_have] = byte;
             self.utf8_have += 1;
@@ -203,6 +210,12 @@ impl VtParser {
 
     fn dispatch_csi(&mut self, final_byte: char) {
         let params = std::mem::take(&mut self.params);
+        // Sequences with a private marker (`>`, `<`, `=`, `?`) mean something
+        // different from their plain forms (`ESC[>4;2m` is not SGR), and none of
+        // them is implemented yet.
+        if self.private != '\0' {
+            return;
+        }
         let count = |i: usize| -> usize {
             let value = params.get(i).copied().unwrap_or(0);
             if value == 0 {
@@ -307,6 +320,11 @@ impl VtParser {
                 self.finish_osc();
                 self.state = State::Ground;
             }
+            // CAN and SUB abort a control string.
+            0x18 | 0x1a => {
+                self.osc.clear();
+                self.state = State::Ground;
+            }
             0x1b => self.state = State::OscEscape,
             _ => {
                 if self.osc.len() < 4096 {
@@ -321,10 +339,10 @@ impl VtParser {
             self.finish_osc();
             self.state = State::Ground;
         } else {
-            if self.osc.len() < 4096 {
-                self.osc.push(byte);
-            }
-            self.state = State::Osc;
+            // ESC not followed by `\` aborts the string and starts a new sequence.
+            self.osc.clear();
+            self.state = State::Escape;
+            self.escape(byte);
         }
     }
 
@@ -453,6 +471,7 @@ mod tests {
 #[cfg(test)]
 mod hardening_tests {
     use super::*;
+    use crate::cell::Color;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -490,5 +509,79 @@ mod hardening_tests {
             start.elapsed()
         );
         assert_eq!(p.grid().screen().len(), 24);
+    }
+
+    fn row(p: &VtParser, r: usize) -> String {
+        p.grid().screen()[r]
+            .iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn private_csi_sgr_does_not_change_text_attributes() {
+        let mut p = VtParser::new(20, 3, 0);
+        p.feed(b"\x1b[>4;2mX");
+        let a = p.grid().cell(0, 0).attrs;
+        assert!(!a.underline && !a.dim);
+    }
+
+    #[test]
+    fn plain_sgr_still_applies() {
+        let mut p = VtParser::new(20, 3, 0);
+        p.feed(b"\x1b[4mX");
+        assert!(p.grid().cell(0, 0).attrs.underline);
+    }
+
+    #[test]
+    fn private_modes_with_question_mark_are_still_ignored_safely() {
+        let mut p = VtParser::new(20, 3, 0);
+        p.feed(b"\x1b[?25lA");
+        assert_eq!(row(&p, 0), "A");
+    }
+
+    #[test]
+    fn truncated_utf8_does_not_swallow_an_escape_sequence() {
+        let mut p = VtParser::new(30, 3, 0);
+        p.feed(&[0xe2, 0x1b, b'[', b'3', b'1', b'm', b'X']);
+        assert_eq!(row(&p, 0), "X");
+        assert_eq!(p.grid().cell(0, 0).attrs.fg, Color::Indexed(1));
+    }
+
+    #[test]
+    fn truncated_utf8_followed_by_ascii_keeps_the_ascii() {
+        let mut p = VtParser::new(30, 3, 0);
+        p.feed(&[0xe2, b'A', b'B']);
+        assert_eq!(row(&p, 0), "AB");
+    }
+
+    #[test]
+    fn valid_utf8_still_prints() {
+        let mut p = VtParser::new(30, 3, 0);
+        p.feed("é€".as_bytes());
+        assert_eq!(row(&p, 0), "é€");
+    }
+
+    #[test]
+    fn can_cancels_an_unterminated_osc() {
+        let mut p = VtParser::new(40, 3, 0);
+        p.feed(b"\x1b]0;title\x18visible");
+        assert_eq!(row(&p, 0), "visible");
+    }
+
+    #[test]
+    fn esc_inside_osc_starts_a_new_sequence() {
+        let mut p = VtParser::new(40, 3, 0);
+        p.feed(b"\x1b]0;title\x1b[31mX");
+        assert_eq!(row(&p, 0), "X");
+    }
+
+    #[test]
+    fn terminated_osc_is_still_swallowed() {
+        let mut p = VtParser::new(40, 3, 0);
+        p.feed(b"\x1b]0;title\x07ok\x1b]0;t2\x1b\\!");
+        assert_eq!(row(&p, 0), "ok!");
     }
 }

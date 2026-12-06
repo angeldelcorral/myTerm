@@ -6,8 +6,10 @@
 pub mod cell;
 pub mod config;
 pub mod grid;
+mod overlay;
 pub mod picker;
 pub mod pty;
+pub mod setup;
 pub mod vt;
 
 pub use cell::{Attrs, Cell, Color};
@@ -15,4 +17,5 @@ pub use config::Config;
 pub use grid::Grid;
 pub use picker::ShellPicker;
 pub use pty::{PtyError, PtyReader, PtySession};
+pub use setup::{SetupAction, SetupMenu};
 pub use vt::VtParser;

@@ -4,10 +4,9 @@
 //! pipeline that draws the terminal can draw the menu, and it can be tested
 //! without a GPU.
 
-use crate::cell::{Attrs, Color};
+use crate::cell::Attrs;
 use crate::grid::Grid;
-
-const ACCENT: Color = Color::Rgb(0x89, 0xb4, 0xfa);
+use crate::overlay::{dim_attrs, title_attrs, write_line, ACCENT};
 const TITLE: &str = "Select shell";
 const HINT: &str = "Up/Down move  Enter confirm  Esc cancel";
 
@@ -76,15 +75,8 @@ impl ShellPicker {
     pub fn render(&self, cols: usize, rows: usize) -> Grid {
         let mut grid = Grid::new(cols, rows, 0);
         let plain = Attrs::default();
-        let title = Attrs {
-            fg: ACCENT,
-            bold: true,
-            ..Attrs::default()
-        };
-        let dim = Attrs {
-            dim: true,
-            ..Attrs::default()
-        };
+        let title = title_attrs();
+        let dim = dim_attrs();
 
         write_line(&mut grid, 0, TITLE, title);
         write_line(&mut grid, 1, HINT, dim);
@@ -112,19 +104,6 @@ impl ShellPicker {
 fn shell_name(shell: &str) -> &str {
     let name = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
     name.strip_suffix(".exe").unwrap_or(name)
-}
-
-fn write_line(grid: &mut Grid, row: usize, text: &str, attrs: Attrs) {
-    if row >= grid.rows() {
-        return;
-    }
-    grid.set_cursor(row + 1, 1);
-    let previous = grid.attrs;
-    grid.attrs = attrs;
-    for ch in text.chars().take(grid.cols()) {
-        grid.put_char(ch);
-    }
-    grid.attrs = previous;
 }
 
 #[cfg(test)]

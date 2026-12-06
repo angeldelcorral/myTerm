@@ -5,7 +5,7 @@ mod terminal;
 
 use std::sync::Arc;
 
-use myterm_core::{Config, ShellPicker};
+use myterm_core::{Config, SetupAction, SetupMenu, ShellPicker};
 use renderer::{grid_size, Renderer, Theme};
 use terminal::{Terminal, UserEvent};
 use winit::application::ApplicationHandler;
@@ -25,6 +25,8 @@ struct App {
     terminal: Option<Terminal>,
     /// Shell menu overlay; while open it receives all keyboard input.
     picker: Option<ShellPicker>,
+    /// Install menu for oh-my-zsh / oh-my-posh; mutually exclusive with `picker`.
+    setup: Option<SetupMenu>,
     /// Id given to the next spawned session.
     next_session_id: u64,
     modifiers: ModifiersState,
@@ -43,6 +45,7 @@ impl App {
             renderer: None,
             terminal: None,
             picker: None,
+            setup: None,
             next_session_id: 0,
             modifiers: ModifiersState::default(),
             fatal: false,
@@ -110,8 +113,52 @@ impl App {
         id
     }
 
+    /// Open the install menu, or close it when already open.
+    fn toggle_setup(&mut self) {
+        self.picker = None;
+        if self.setup.take().is_none() {
+            self.setup = Some(SetupMenu::detect());
+        }
+        self.request_redraw();
+    }
+
+    /// Handle a key while the install menu is open. Every key is consumed.
+    fn on_setup_key(&mut self, event: &KeyEvent) {
+        let Some(menu) = &mut self.setup else {
+            return;
+        };
+        let action = match &event.logical_key {
+            Key::Named(NamedKey::ArrowUp) => {
+                menu.select_previous();
+                SetupAction::None
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                menu.select_next();
+                SetupAction::None
+            }
+            Key::Named(NamedKey::Enter) => menu.enter(),
+            Key::Named(NamedKey::Escape) => menu.back(),
+            _ => SetupAction::None,
+        };
+        match action {
+            SetupAction::None => {}
+            SetupAction::Close => self.setup = None,
+            SetupAction::Run(command) => {
+                self.setup = None;
+                // The command is typed into the user's own shell, so it and its
+                // output stay visible and the user can interrupt it with Ctrl+C.
+                if let Some(terminal) = &mut self.terminal {
+                    terminal.write(command.as_bytes());
+                    terminal.write(b"\r");
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
     /// Open the shell menu, or close it when already open.
     fn toggle_picker(&mut self) {
+        self.setup = None;
         if self.picker.take().is_none() {
             let current = self.config.resolved_shell();
             self.picker = Some(ShellPicker::new(Config::available_shells(), &current));
@@ -198,12 +245,15 @@ impl App {
             return;
         };
         let (grid, cursor) = terminal.snapshot();
-        match &self.picker {
-            Some(picker) => {
+        match (&self.setup, &self.picker) {
+            (Some(menu), _) => {
+                renderer.render(&menu.render(grid.cols(), grid.rows()), (usize::MAX, 0));
+            }
+            (None, Some(picker)) => {
                 // Off-screen cursor row hides the block cursor behind the menu.
                 renderer.render(&picker.render(grid.cols(), grid.rows()), (usize::MAX, 0));
             }
-            None => renderer.render(&grid, cursor),
+            (None, None) => renderer.render(&grid, cursor),
         }
     }
 
@@ -215,6 +265,14 @@ impl App {
         let ctrl = self.modifiers.control_key();
         if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 's') {
             self.toggle_picker();
+            return;
+        }
+        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'i') {
+            self.toggle_setup();
+            return;
+        }
+        if self.setup.is_some() {
+            self.on_setup_key(event);
             return;
         }
         if self.picker.is_some() {

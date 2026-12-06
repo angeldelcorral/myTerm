@@ -278,6 +278,20 @@ fn shell_candidates() -> &'static [&'static str] {
 }
 
 /// Whether `path` is a regular file that can be executed.
+/// Directories listed in `PATH`.
+pub(crate) fn path_dirs() -> Vec<PathBuf> {
+    std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default()
+}
+
+/// True when an executable called `name` (or `name.exe`) exists in `dirs`.
+pub(crate) fn command_in_dirs(name: &str, dirs: &[PathBuf]) -> bool {
+    dirs.iter().any(|dir| {
+        executable_file(&dir.join(name)) || executable_file(&dir.join(format!("{name}.exe")))
+    })
+}
+
 fn executable_file(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;

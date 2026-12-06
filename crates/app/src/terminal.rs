@@ -77,13 +77,14 @@ impl Terminal {
         }
     }
 
-    /// Clone the current screen and cursor for rendering.
+    /// Copy the visible screen and cursor for rendering. The scrollback is not
+    /// copied: it is not drawn, and cloning it cost over 10 ms per frame.
     pub fn snapshot(&self) -> (Grid, (usize, usize)) {
         let parser = self
             .parser
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (parser.grid().clone(), parser.grid().cursor())
+        (parser.grid().clone_visible(), parser.grid().cursor())
     }
 
     /// Terminate the child process.

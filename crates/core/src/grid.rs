@@ -84,6 +84,25 @@ impl Grid {
             .unwrap_or_default()
     }
 
+    /// Copy of the visible screen, cursor and attributes without the
+    /// scrollback.
+    ///
+    /// Rendering only needs what is on screen, and cloning a full scrollback
+    /// (10,000 lines by default) on every frame cost over 10 ms.
+    pub fn clone_visible(&self) -> Grid {
+        Grid {
+            cols: self.cols,
+            rows: self.rows,
+            scrollback_capacity: self.scrollback_capacity,
+            scrollback: VecDeque::new(),
+            screen: self.screen.clone(),
+            cursor_row: self.cursor_row,
+            cursor_col: self.cursor_col,
+            attrs: self.attrs,
+            saved_cursor: self.saved_cursor,
+        }
+    }
+
     pub fn scrollback_len(&self) -> usize {
         self.scrollback.len()
     }
@@ -276,6 +295,9 @@ impl Grid {
         if col >= self.cols {
             return;
         }
+        // The count comes straight from the program's output (up to u32::MAX);
+        // anything beyond the cells to the right of the cursor falls off the edge.
+        let n = n.min(self.cols - col);
         for _ in 0..n {
             self.screen[row].insert(col, Cell::default());
         }
@@ -392,5 +414,64 @@ mod tests {
         assert_eq!(g.cell(0, 1).ch, 'b');
         assert_eq!(g.cell(0, 2).ch, ' ');
         assert_eq!(g.cell(0, 4).ch, ' ');
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn row_text(g: &Grid, row: usize) -> String {
+        g.screen()[row].iter().map(|c| c.ch).collect()
+    }
+
+    #[test]
+    fn insert_chars_with_a_huge_count_is_fast_and_keeps_the_row_width() {
+        let mut g = Grid::new(80, 3, 0);
+        for ch in "hello".chars() {
+            g.put_char(ch);
+        }
+        g.set_cursor(1, 1);
+        let start = Instant::now();
+        g.insert_chars(100_000);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "insert_chars took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(g.screen()[0].len(), 80);
+        // Everything was pushed past the right edge.
+        assert_eq!(row_text(&g, 0).trim(), "");
+    }
+
+    #[test]
+    fn insert_chars_still_shifts_text_right_and_drops_overflow() {
+        let mut g = Grid::new(6, 1, 0);
+        for ch in "abcdef".chars() {
+            g.put_char(ch);
+        }
+        g.set_cursor(1, 2);
+        g.insert_chars(2);
+        assert_eq!(row_text(&g, 0), "a  bcd");
+    }
+
+    #[test]
+    fn clone_visible_copies_the_screen_but_not_the_scrollback() {
+        let mut g = Grid::new(10, 3, 100);
+        for i in 0..50 {
+            for ch in format!("line{i}").chars() {
+                g.put_char(ch);
+            }
+            g.newline();
+        }
+        assert!(g.scrollback_len() > 0);
+
+        let snapshot = g.clone_visible();
+        assert_eq!(snapshot.scrollback_len(), 0);
+        assert_eq!(snapshot.screen(), g.screen());
+        assert_eq!(snapshot.cursor(), g.cursor());
+        assert_eq!((snapshot.cols(), snapshot.rows()), (g.cols(), g.rows()));
+        assert_eq!(snapshot.attrs, g.attrs);
     }
 }

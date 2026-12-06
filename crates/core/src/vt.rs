@@ -3,6 +3,10 @@
 use crate::cell::{Attrs, Color};
 use crate::grid::Grid;
 
+/// Most parameters kept for one CSI sequence; extras are ignored. xterm keeps 16,
+/// and without a cap a stream of `;` grows the vector without bound.
+const MAX_PARAMS: usize = 32;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Ground,
@@ -174,7 +178,9 @@ impl VtParser {
                 self.cur_active = true;
             }
             b';' | b':' => {
-                self.params.push(self.cur);
+                if self.params.len() < MAX_PARAMS {
+                    self.params.push(self.cur);
+                }
                 self.cur = 0;
                 self.cur_active = false;
             }
@@ -185,7 +191,7 @@ impl VtParser {
             }
             0x20..=0x2f => {}
             0x40..=0x7e => {
-                if self.cur_active {
+                if self.cur_active && self.params.len() < MAX_PARAMS {
                     self.params.push(self.cur);
                 }
                 self.dispatch_csi(byte as char);
@@ -441,5 +447,48 @@ mod tests {
         p.feed(b"1mZ");
         assert_eq!(p.grid().cell(0, 0).ch, 'Z');
         assert_eq!(p.grid().cell(0, 0).attrs.fg, Color::Indexed(1));
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn csi_parameters_are_capped() {
+        let mut p = VtParser::new(80, 24, 0);
+        p.feed(b"\x1b[");
+        p.feed(&vec![b';'; 100_000]);
+        assert!(
+            p.params.len() <= 32,
+            "{} parameters were stored",
+            p.params.len()
+        );
+    }
+
+    #[test]
+    fn a_large_insert_char_sequence_does_not_stall_the_parser() {
+        let mut p = VtParser::new(80, 24, 0);
+        let start = Instant::now();
+        p.feed(b"\x1b[100000@");
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn the_largest_csi_count_is_handled_instantly() {
+        let mut p = VtParser::new(80, 24, 0);
+        let start = Instant::now();
+        p.feed(b"\x1b[4294967295@\x1b[4294967295P\x1b[4294967295X\x1b[4294967295L\x1b[4294967295M\x1b[4294967295S\x1b[4294967295T");
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(p.grid().screen().len(), 24);
     }
 }

@@ -29,6 +29,24 @@ pub enum PtyError {
     Io(#[from] std::io::Error),
 }
 
+/// Environment variables set on the child: terminal identification plus the
+/// caller's own entries.
+///
+/// The child must see myTerm's capabilities, not those of whatever launched
+/// it: a desktop launcher passes no `TERM`, which shells then treat as
+/// `dumb`, and a parent terminal's `TERM` would describe the wrong emulator.
+/// Entries in `user` (the config's `[env]`) override these defaults.
+fn child_env(user: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    // Windows consoles identify themselves differently; leave them untouched.
+    if cfg!(unix) {
+        env.insert("TERM".to_string(), "xterm-256color".to_string());
+        env.insert("COLORTERM".to_string(), "truecolor".to_string());
+    }
+    env.extend(user.iter().map(|(k, v)| (k.clone(), v.clone())));
+    env
+}
+
 /// An interactive PTY session running a child process.
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
@@ -67,7 +85,7 @@ impl PtySession {
         for arg in args {
             command.arg(arg);
         }
-        for (key, value) in env {
+        for (key, value) in child_env(env) {
             command.env(key, value);
         }
 
@@ -181,5 +199,71 @@ mod tests {
         let written = std::fs::read_to_string(&path).expect("child wrote the file");
         let _ = std::fs::remove_file(&path);
         assert_eq!(written, "agnoster");
+    }
+
+    /// Run `/bin/sh -c 'printf "$TERM $COLORTERM"'` in a PTY and return the output file.
+    fn terminal_vars(env: &BTreeMap<String, String>) -> String {
+        let path = std::env::temp_dir().join(format!(
+            "myterm-term-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let (mut session, _reader) = PtySession::spawn(
+            "/bin/sh",
+            &[
+                "-c".to_string(),
+                format!(
+                    "printf '%s %s' \"$TERM\" \"$COLORTERM\" > '{}'",
+                    path.display()
+                ),
+            ],
+            80,
+            24,
+            env,
+        )
+        .expect("spawn");
+        for _ in 0..200 {
+            if session.try_wait().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let written = std::fs::read_to_string(&path).expect("child wrote the file");
+        let _ = std::fs::remove_file(&path);
+        written
+    }
+
+    #[test]
+    fn child_advertises_xterm_256color_and_truecolor_by_default() {
+        assert_eq!(terminal_vars(&BTreeMap::new()), "xterm-256color truecolor");
+    }
+
+    #[test]
+    fn explicit_env_overrides_the_terminal_defaults() {
+        let mut env = BTreeMap::new();
+        env.insert("TERM".to_string(), "vt100".to_string());
+        env.insert("COLORTERM".to_string(), "24bit".to_string());
+        assert_eq!(terminal_vars(&env), "vt100 24bit");
+    }
+
+    #[test]
+    fn terminal_defaults_apply_when_the_user_sets_nothing() {
+        let env = child_env(&BTreeMap::new());
+        assert_eq!(env.get("TERM").map(String::as_str), Some("xterm-256color"));
+        assert_eq!(env.get("COLORTERM").map(String::as_str), Some("truecolor"));
+    }
+
+    #[test]
+    fn user_env_wins_over_terminal_defaults_and_is_kept() {
+        let mut user = BTreeMap::new();
+        user.insert("TERM".to_string(), "vt100".to_string());
+        user.insert("ZSH_THEME".to_string(), "agnoster".to_string());
+        let env = child_env(&user);
+        assert_eq!(env.get("TERM").map(String::as_str), Some("vt100"));
+        assert_eq!(env.get("COLORTERM").map(String::as_str), Some("truecolor"));
+        assert_eq!(env.get("ZSH_THEME").map(String::as_str), Some("agnoster"));
     }
 }

@@ -34,9 +34,12 @@
 scrollback = 10000
 
 [font]
-# Font family. A monospace family is recommended; shaping uses the first
-# available match.
-family = "monospace"
+# Font family, matched by its installed name. A Nerd Font is the default so
+# prompt icons (oh-my-posh, starship, powerlevel10k) render. Nerd Fonts exist
+# for Linux, macOS and Windows; on Windows the name is often "JetBrainsMono NFM".
+# When the font is not installed, myTerm tries other Nerd Fonts and finally the
+# system monospace font, printing a note on stderr.
+family = "JetBrainsMono Nerd Font"
 # Font size in logical pixels.
 size = 14.0
 

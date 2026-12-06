@@ -10,7 +10,7 @@ use glyphon::{
     Attrs, Buffer, Cache, Color as GpuColor, Family, FontSystem, Metrics, Resolution, Shaping,
     SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
-use myterm_core::config::ThemeConfig;
+use myterm_core::config::{FontConfig, ThemeConfig};
 use myterm_core::{Attrs as CellAttrs, Color as CellColor, Grid};
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, DeviceDescriptor, Instance, LoadOp,
@@ -105,6 +105,8 @@ pub struct Renderer {
     config: SurfaceConfiguration,
     size: PhysicalSize<u32>,
     font_system: FontSystem,
+    /// Resolved font family; `None` means the generic monospace family.
+    font_family: Option<String>,
     swash_cache: SwashCache,
     atlas: TextAtlas,
     viewport: Viewport,
@@ -120,9 +122,10 @@ impl Renderer {
     pub fn new(
         window: Arc<Window>,
         display: OwnedDisplayHandle,
-        font_size: f32,
+        font: &FontConfig,
         theme: Theme,
     ) -> Result<Self, String> {
+        let font_size = font.size;
         // The display handle lets the GL backend (EGL) bind to the Wayland/X11
         // connection, which is the fallback path on GPUs without usable Vulkan.
         let instance = Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
@@ -167,12 +170,28 @@ impl Renderer {
         surface.configure(&device, &config);
 
         let mut font_system = FontSystem::new();
+        let font_family = resolve_font_family(&font.family, |name| {
+            font_system.db().faces().any(|face| {
+                face.families
+                    .iter()
+                    .any(|(family, _)| family.eq_ignore_ascii_case(name))
+            })
+        });
+        if font_family.is_none() || font_family.as_deref() != Some(font.family.trim()) {
+            eprintln!(
+                "myterm: font \"{}\" not found, using {}",
+                font.family,
+                font_family
+                    .as_deref()
+                    .unwrap_or("the system monospace font")
+            );
+        }
         let scale = window.scale_factor() as f32;
         let metrics = Metrics::new(
             (font_size * scale).max(1.0),
             (font_size * scale * 1.3).max(1.0),
         );
-        let cell_width = measure_cell_width(&mut font_system, metrics);
+        let cell_width = measure_cell_width(&mut font_system, metrics, family_of(&font_family));
 
         let cache = Cache::new(&device);
         let mut atlas = TextAtlas::new(&device, &queue, &cache, config.format);
@@ -187,6 +206,7 @@ impl Renderer {
             config,
             size,
             font_system,
+            font_family,
             swash_cache: SwashCache::new(),
             atlas,
             viewport,
@@ -253,6 +273,7 @@ impl Renderer {
         };
         let default_color = to_gpu_color(self.theme.foreground);
 
+        let family = family_of(&self.font_family);
         let mut buffers: Vec<Buffer> = Vec::new();
         let mut placements: Vec<(usize, f32, f32)> = Vec::new();
         let cell_width = self.cell_width;
@@ -282,7 +303,7 @@ impl Renderer {
 
                 let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
                 buffer.set_size(Some(run_width), Some(line_height));
-                let attrs = Attrs::new().family(Family::Monospace).color(color);
+                let attrs = Attrs::new().family(family).color(color);
                 buffer.set_text(&text, &attrs, Shaping::Advanced, None);
                 buffer.shape_until_scroll(&mut self.font_system, false);
 
@@ -297,7 +318,7 @@ impl Renderer {
             let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
             buffer.set_size(Some(cell_width.max(1.0)), Some(line_height));
             let attrs = Attrs::new()
-                .family(Family::Monospace)
+                .family(family)
                 .color(to_gpu_color(self.theme.cursor));
             buffer.set_text("\u{2588}", &attrs, Shaping::Advanced, None);
             buffer.shape_until_scroll(&mut self.font_system, false);
@@ -412,11 +433,49 @@ fn to_gpu_color((r, g, b): Rgb) -> GpuColor {
     GpuColor::rgb(r, g, b)
 }
 
+/// Nerd Font families tried, in order, when the configured font is missing.
+///
+/// Nerd Fonts ship the same TTF files on Linux, macOS and Windows; only the
+/// installed family name differs (for example `JetBrainsMono NFM` on Windows).
+const NERD_FONT_FALLBACKS: &[&str] = &[
+    "JetBrainsMono Nerd Font",
+    "JetBrainsMono Nerd Font Mono",
+    "JetBrainsMono NFM",
+    "JetBrainsMono NF",
+    "FiraCode Nerd Font",
+    "Hack Nerd Font",
+    "CaskaydiaCove Nerd Font",
+    "MesloLGS NF",
+];
+
+/// Pick the font family to use, or `None` for the generic monospace family.
+///
+/// The configured family wins when `installed` reports it; otherwise the first
+/// installed Nerd Font fallback is used. The generic names `monospace` and the
+/// empty string skip straight to the fallbacks.
+fn resolve_font_family(requested: &str, installed: impl Fn(&str) -> bool) -> Option<String> {
+    let requested = requested.trim();
+    let generic = requested.is_empty() || requested.eq_ignore_ascii_case("monospace");
+    let first = (!generic).then_some(requested);
+    first
+        .into_iter()
+        .chain(NERD_FONT_FALLBACKS.iter().copied())
+        .find(|name| installed(name))
+        .map(str::to_string)
+}
+
+fn family_of(name: &Option<String>) -> Family<'_> {
+    match name {
+        Some(name) => Family::Name(name),
+        None => Family::Monospace,
+    }
+}
+
 /// Measure the advance of a monospace glyph to derive the cell width.
-fn measure_cell_width(font_system: &mut FontSystem, metrics: Metrics) -> f32 {
+fn measure_cell_width(font_system: &mut FontSystem, metrics: Metrics, family: Family<'_>) -> f32 {
     let mut probe = Buffer::new(font_system, metrics);
     probe.set_size(Some(f32::MAX), Some(metrics.line_height));
-    let attrs = Attrs::new().family(Family::Monospace);
+    let attrs = Attrs::new().family(family);
     probe.set_text("M", &attrs, Shaping::Advanced, None);
     probe.shape_until_scroll(font_system, false);
     probe
@@ -448,5 +507,37 @@ mod tests {
     fn dark_theme_background_stays_dark_in_linear_space() {
         // #1e1e2e must not be sent as 0.118 to an sRGB surface (shows ~#61).
         assert!(srgb_to_linear(0x1e) < 0.02);
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::resolve_font_family;
+
+    fn only(names: &'static [&'static str]) -> impl Fn(&str) -> bool {
+        move |name| names.contains(&name)
+    }
+
+    #[test]
+    fn configured_family_wins_when_installed() {
+        let got = resolve_font_family("Iosevka", only(&["Iosevka", "JetBrainsMono Nerd Font"]));
+        assert_eq!(got.as_deref(), Some("Iosevka"));
+    }
+
+    #[test]
+    fn missing_family_falls_back_to_a_nerd_font() {
+        let got = resolve_font_family("Nope", only(&["JetBrainsMono NFM"]));
+        assert_eq!(got.as_deref(), Some("JetBrainsMono NFM"));
+    }
+
+    #[test]
+    fn generic_monospace_prefers_a_nerd_font() {
+        let got = resolve_font_family("monospace", only(&["Hack Nerd Font"]));
+        assert_eq!(got.as_deref(), Some("Hack Nerd Font"));
+    }
+
+    #[test]
+    fn no_installed_candidate_means_generic_monospace() {
+        assert_eq!(resolve_font_family("Nope", only(&[])), None);
     }
 }

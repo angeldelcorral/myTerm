@@ -74,18 +74,14 @@ impl App {
         };
 
         let display = event_loop.owned_display_handle();
-        let renderer = match Renderer::new(
-            Arc::clone(&window),
-            display,
-            self.config.font.size,
-            self.theme,
-        ) {
-            Ok(renderer) => renderer,
-            Err(err) => {
-                self.fail(event_loop, &format!("failed to initialize renderer: {err}"));
-                return;
-            }
-        };
+        let renderer =
+            match Renderer::new(Arc::clone(&window), display, &self.config.font, self.theme) {
+                Ok(renderer) => renderer,
+                Err(err) => {
+                    self.fail(event_loop, &format!("failed to initialize renderer: {err}"));
+                    return;
+                }
+            };
 
         let (cols, rows) = grid_size(window.inner_size(), renderer.cell_size());
         let terminal = match Terminal::spawn(

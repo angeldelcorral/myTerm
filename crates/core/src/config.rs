@@ -90,7 +90,7 @@ impl Default for Config {
 impl Default for FontConfig {
     fn default() -> Self {
         Self {
-            family: "monospace".to_string(),
+            family: "JetBrainsMono Nerd Font".to_string(),
             size: 14.0,
         }
     }

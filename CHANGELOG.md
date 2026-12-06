@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Issue and pull request templates.
 - Shell picker overlay (`Ctrl+Shift+S`) to switch the running shell.
 
+### Changed
+
+- `font.family` now defaults to `JetBrainsMono Nerd Font` and is actually applied;
+  missing fonts fall back to other Nerd Fonts, then the system monospace font.
+
 ### Fixed
 
 - Window never appeared: frames are now presented with `queue.present`.

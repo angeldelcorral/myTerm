@@ -30,6 +30,8 @@ pub struct Env {
     pub home: PathBuf,
     /// `%LOCALAPPDATA%` on Windows.
     pub local_app_data: Option<PathBuf>,
+    /// `%APPDATA%` on Windows (holds the Start Menu).
+    pub app_data: Option<PathBuf>,
     /// Overrides the default location (`--prefix`).
     pub prefix: Option<PathBuf>,
 }
@@ -55,11 +57,20 @@ pub struct FileSpec {
     pub executable: bool,
 }
 
+/// A shortcut that launches myTerm (a Start Menu `.lnk` on Windows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortcut {
+    pub path: PathBuf,
+    pub target: PathBuf,
+    pub icon: PathBuf,
+}
+
 /// The files to write (or remove), and the directories to tidy up on uninstall.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub os: Os,
     pub files: Vec<FileSpec>,
+    pub shortcuts: Vec<Shortcut>,
     /// Removed on uninstall once empty. Shared directories (`~/.local/bin`,
     /// the hicolor tree) are never listed here.
     pub owned_dirs: Vec<PathBuf>,
@@ -75,6 +86,8 @@ pub enum Outcome {
         backup: PathBuf,
     },
     Unchanged(PathBuf),
+    /// A generated shortcut was written again (it has no user content to back up).
+    Refreshed(PathBuf),
     Removed(PathBuf),
     Missing(PathBuf),
 }
@@ -208,10 +221,9 @@ pub fn install_root(env: &Env) -> PathBuf {
 
 /// Paths of `plan` that exist on disk right now.
 pub fn present_paths(plan: &Plan) -> Vec<PathBuf> {
-    plan.files
-        .iter()
-        .filter(|spec| spec.path.symlink_metadata().is_ok())
-        .map(|spec| spec.path.clone())
+    plan.paths()
+        .into_iter()
+        .filter(|path| path.symlink_metadata().is_ok())
         .collect()
 }
 
@@ -230,6 +242,7 @@ fn build_plan(env: &Env, payload: Option<&Payload>) -> Plan {
     let (layout, owned_dirs) = layout(env);
     let empty = Payload::default();
     let source = payload.unwrap_or(&empty);
+    let shortcuts = shortcuts(env);
     let files = layout
         .into_iter()
         .filter(|(_, kind)| match (kind, payload) {
@@ -245,16 +258,125 @@ fn build_plan(env: &Env, payload: Option<&Payload>) -> Plan {
     Plan {
         os: env.os,
         files,
+        shortcuts,
         owned_dirs,
+    }
+}
+
+/// Windows only: a Start Menu entry that launches myTerm with its icon.
+fn shortcuts(env: &Env) -> Vec<Shortcut> {
+    if env.os != Os::Windows {
+        return Vec::new();
+    }
+    let root = install_root(env);
+    let start_menu = env
+        .app_data
+        .clone()
+        .unwrap_or_else(|| env.home.join("AppData").join("Roaming"))
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs");
+    vec![Shortcut {
+        path: start_menu.join("myTerm.lnk"),
+        target: root.join("myterm.exe"),
+        icon: root.join("myterm.ico"),
+    }]
+}
+
+impl Plan {
+    /// Every path the plan owns: files first, then shortcuts.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.files
+            .iter()
+            .map(|f| f.path.clone())
+            .chain(self.shortcuts.iter().map(|s| s.path.clone()))
+            .collect()
+    }
+}
+
+/// The command that creates a shortcut: program arguments plus the environment
+/// variables carrying the paths. Paths never appear inside the script text, so
+/// a quote in a path cannot change what the script does.
+pub fn shortcut_command(shortcut: &Shortcut) -> (Vec<String>, Vec<(String, std::ffi::OsString)>) {
+    const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+        $s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:MYTERM_LNK); \
+        $s.TargetPath = $env:MYTERM_TARGET; \
+        $s.IconLocation = $env:MYTERM_ICON; \
+        $s.WorkingDirectory = $env:USERPROFILE; \
+        $s.Description = 'myTerm'; \
+        $s.Save()";
+    let mut icon = shortcut.icon.clone().into_os_string();
+    icon.push(",0");
+    (
+        vec![
+            "-NoProfile".to_string(),
+            "-NonInteractive".to_string(),
+            "-Command".to_string(),
+            SCRIPT.to_string(),
+        ],
+        vec![
+            (
+                "MYTERM_LNK".to_string(),
+                shortcut.path.clone().into_os_string(),
+            ),
+            (
+                "MYTERM_TARGET".to_string(),
+                shortcut.target.clone().into_os_string(),
+            ),
+            ("MYTERM_ICON".to_string(), icon),
+        ],
+    )
+}
+
+/// Create the shortcut by asking PowerShell's `WScript.Shell` (Windows only).
+fn create_shortcut(shortcut: &Shortcut) -> io::Result<()> {
+    let (args, vars) = shortcut_command(shortcut);
+    let output = std::process::Command::new("powershell.exe")
+        .args(args)
+        .envs(vars)
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "could not create the Start Menu shortcut: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
     }
 }
 
 /// Write every file in `plan`. With `dry_run`, only report what would happen.
 pub fn apply(plan: &Plan, dry_run: bool) -> io::Result<Vec<Outcome>> {
-    plan.files
+    apply_with(plan, dry_run, &mut create_shortcut)
+}
+
+/// Like [`apply`], with the shortcut creator injected (tests use a fake).
+pub fn apply_with(
+    plan: &Plan,
+    dry_run: bool,
+    make_shortcut: &mut dyn FnMut(&Shortcut) -> io::Result<()>,
+) -> io::Result<Vec<Outcome>> {
+    let mut outcomes = plan
+        .files
         .iter()
         .map(|spec| apply_file(spec, dry_run))
-        .collect()
+        .collect::<io::Result<Vec<_>>>()?;
+    for shortcut in &plan.shortcuts {
+        let existed = shortcut.path.symlink_metadata().is_ok();
+        if !dry_run {
+            if let Some(dir) = shortcut.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            make_shortcut(shortcut)?;
+        }
+        outcomes.push(if existed {
+            Outcome::Refreshed(shortcut.path.clone())
+        } else {
+            Outcome::Created(shortcut.path.clone())
+        });
+    }
+    Ok(outcomes)
 }
 
 fn apply_file(spec: &FileSpec, dry_run: bool) -> io::Result<Outcome> {
@@ -345,6 +467,17 @@ pub fn remove(plan: &Plan, dry_run: bool) -> io::Result<Vec<Outcome>> {
             Outcome::Missing(spec.path.clone())
         });
     }
+    for shortcut in &plan.shortcuts {
+        let exists = shortcut.path.symlink_metadata().is_ok();
+        if exists && !dry_run {
+            std::fs::remove_file(&shortcut.path)?;
+        }
+        outcomes.push(if exists {
+            Outcome::Removed(shortcut.path.clone())
+        } else {
+            Outcome::Missing(shortcut.path.clone())
+        });
+    }
     if !dry_run {
         // `remove_dir` only succeeds on empty directories, so anything the
         // user put next to our files stays.
@@ -393,6 +526,7 @@ mod tests {
             os,
             home: home.to_path_buf(),
             local_app_data: Some(home.join("LocalAppData")),
+            app_data: None,
             prefix: None,
         }
     }
@@ -684,6 +818,178 @@ mod tests {
         assert_eq!(present_paths(&plan).len(), plan.files.len());
         std::fs::remove_file(home.join(".local/bin/myterm")).unwrap();
         assert_eq!(present_paths(&plan).len(), plan.files.len() - 1);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    // ---- Windows shortcut ----
+
+    fn windows_env(home: &Path) -> Env {
+        Env {
+            os: Os::Windows,
+            home: home.to_path_buf(),
+            local_app_data: Some(home.join("Local")),
+            app_data: Some(home.join("Roaming")),
+            prefix: None,
+        }
+    }
+
+    #[test]
+    fn windows_gets_a_start_menu_shortcut_with_the_app_icon() {
+        let plan = plan_install(&windows_env(Path::new("C:/Users/u")), &payload());
+        assert_eq!(plan.shortcuts.len(), 1);
+        let s = &plan.shortcuts[0];
+        assert_eq!(
+            s.path,
+            PathBuf::from("C:/Users/u/Roaming/Microsoft/Windows/Start Menu/Programs/myTerm.lnk")
+        );
+        assert_eq!(
+            s.target,
+            PathBuf::from("C:/Users/u/Local/Programs/myTerm/myterm.exe")
+        );
+        assert_eq!(
+            s.icon,
+            PathBuf::from("C:/Users/u/Local/Programs/myTerm/myterm.ico")
+        );
+        assert!(
+            plan.paths().contains(&s.path),
+            "listed with the other paths"
+        );
+    }
+
+    #[test]
+    fn the_start_menu_falls_back_to_home_when_appdata_is_unset() {
+        let mut e = windows_env(Path::new("C:/Users/u"));
+        e.app_data = None;
+        let plan = plan_install(&e, &payload());
+        assert_eq!(
+            plan.shortcuts[0].path,
+            PathBuf::from(
+                "C:/Users/u/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/myTerm.lnk"
+            )
+        );
+    }
+
+    #[test]
+    fn other_systems_have_no_shortcuts_and_uninstall_knows_the_windows_one() {
+        for os in [Os::Linux, Os::MacOs] {
+            assert!(plan_install(&env(os, Path::new("/h")), &payload())
+                .shortcuts
+                .is_empty());
+        }
+        let install = plan_install(&windows_env(Path::new("C:/u")), &payload());
+        let uninstall = plan_uninstall(&windows_env(Path::new("C:/u")));
+        assert_eq!(install.shortcuts, uninstall.shortcuts);
+    }
+
+    #[test]
+    fn the_shortcut_command_keeps_paths_out_of_the_script() {
+        let s = Shortcut {
+            path: PathBuf::from("C:/Start/O'Brien \"x\"; calc.exe/myTerm.lnk"),
+            target: PathBuf::from("C:/Apps/my'Term/myterm.exe"),
+            icon: PathBuf::from("C:/Apps/my'Term/myterm.ico"),
+        };
+        let (args, vars) = shortcut_command(&s);
+        let script = args.join(" ");
+        assert!(
+            script.contains("CreateShortcut($env:MYTERM_LNK)"),
+            "{script}"
+        );
+        assert!(
+            !script.contains("O'Brien") && !script.contains("calc.exe"),
+            "{script}"
+        );
+        let get = |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert_eq!(get("MYTERM_LNK"), Some(s.path.clone().into_os_string()));
+        assert_eq!(
+            get("MYTERM_TARGET"),
+            Some(s.target.clone().into_os_string())
+        );
+        let icon = get("MYTERM_ICON").unwrap().to_string_lossy().into_owned();
+        assert!(
+            icon.ends_with("myterm.ico,0"),
+            "icon index is part of the value: {icon}"
+        );
+        assert!(
+            args.iter().any(|a| a == "-NoProfile") && args.iter().any(|a| a == "-NonInteractive")
+        );
+    }
+
+    #[test]
+    fn applying_creates_the_shortcut_once_and_refreshes_it_later() {
+        let home = scratch();
+        let plan = plan_install(&windows_env(&home), &payload());
+        let mut calls = Vec::new();
+        let mut fake = |s: &Shortcut| -> io::Result<()> {
+            calls.push(s.path.clone());
+            std::fs::write(&s.path, b"LNK")
+        };
+        let first = apply_with(&plan, false, &mut fake).unwrap();
+        let second = apply_with(&plan, false, &mut fake).unwrap();
+        let lnk = plan.shortcuts[0].path.clone();
+        assert!(first.contains(&Outcome::Created(lnk.clone())), "{first:?}");
+        assert!(
+            second.contains(&Outcome::Refreshed(lnk.clone())),
+            "{second:?}"
+        );
+        assert_eq!(calls, vec![lnk.clone(), lnk]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_dry_run_never_calls_the_shortcut_creator() {
+        let home = scratch();
+        let plan = plan_install(&windows_env(&home), &payload());
+        let mut fake = |_: &Shortcut| -> io::Result<()> { panic!("must not run on a dry run") };
+        let outcomes = apply_with(&plan, true, &mut fake).unwrap();
+        assert!(outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::Created(p) if p.ends_with("myTerm.lnk"))));
+        assert!(!plan.shortcuts[0].path.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_failing_shortcut_creator_fails_the_install() {
+        let home = scratch();
+        let plan = plan_install(&windows_env(&home), &payload());
+        let mut fake =
+            |_: &Shortcut| -> io::Result<()> { Err(io::Error::other("powershell failed")) };
+        let err = apply_with(&plan, false, &mut fake).unwrap_err();
+        assert!(err.to_string().contains("powershell failed"), "{err}");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn uninstall_removes_the_shortcut_and_present_paths_sees_it() {
+        let home = scratch();
+        let e = windows_env(&home);
+        let plan = plan_install(&e, &payload());
+        let mut fake = |s: &Shortcut| -> io::Result<()> { std::fs::write(&s.path, b"LNK") };
+        apply_with(&plan, false, &mut fake).unwrap();
+        let lnk = plan.shortcuts[0].path.clone();
+        assert!(present_paths(&plan_uninstall(&e)).contains(&lnk));
+        let outcomes = remove(&plan_uninstall(&e), false).unwrap();
+        assert!(
+            outcomes.contains(&Outcome::Removed(lnk.clone())),
+            "{outcomes:?}"
+        );
+        assert!(!lnk.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_really_creates_a_shortcut_on_windows() {
+        let home = scratch();
+        let exe = home.join("myterm.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let s = Shortcut {
+            path: home.join("my test.lnk"),
+            target: exe,
+            icon: home.join("myterm.ico"),
+        };
+        create_shortcut(&s).unwrap();
+        assert!(std::fs::metadata(&s.path).unwrap().len() > 0);
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

@@ -163,9 +163,7 @@ impl Model {
                 lines.push(match self.env.os {
                     Os::Linux => "Find myTerm in your application menu.".to_string(),
                     Os::MacOs => format!("Open {}", plan::install_root(&self.env).display()),
-                    Os::Windows => {
-                        format!("Installed to {}", plan::install_root(&self.env).display())
-                    }
+                    Os::Windows => "Find myTerm in the Start menu.".to_string(),
                 });
                 Screen::Result { lines, ok: true }
             }
@@ -450,6 +448,7 @@ mod tests {
             os: Os::Linux,
             home: home.to_path_buf(),
             local_app_data: None,
+            app_data: None,
             prefix: None,
         }
     }

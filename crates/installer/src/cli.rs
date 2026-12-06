@@ -118,10 +118,16 @@ pub fn detect_env(
     } else {
         None
     };
+    let app_data = if os == Os::Windows {
+        var("APPDATA").map(PathBuf::from)
+    } else {
+        None
+    };
     Ok(Env {
         os,
         home,
         local_app_data,
+        app_data,
         prefix,
     })
 }
@@ -186,8 +192,8 @@ fn install(
     let plan = plan::plan_install(env, payload);
     let _ = writeln!(out, "myTerm {} for {}", payload.version, os_label(env.os));
     let _ = writeln!(out, "\nFiles to install:");
-    for file in &plan.files {
-        let _ = writeln!(out, "  {}", file.path.display());
+    for path in plan.paths() {
+        let _ = writeln!(out, "  {}", path.display());
     }
 
     if options.dry_run {
@@ -285,6 +291,11 @@ pub(crate) fn describe(outcome: &Outcome, future: bool) -> String {
         Outcome::Unchanged(path) => format!(
             "{} {}",
             if future { "keep" } else { "unchanged" },
+            path.display()
+        ),
+        Outcome::Refreshed(path) => format!(
+            "{} {}",
+            if future { "refresh" } else { "refreshed" },
             path.display()
         ),
         Outcome::Removed(path) => format!("remove {}", path.display()),
@@ -420,6 +431,7 @@ mod tests {
             os: Os::Linux,
             home: home.to_path_buf(),
             local_app_data: None,
+            app_data: None,
             prefix: None,
         }
     }

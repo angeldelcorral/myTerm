@@ -24,6 +24,7 @@ fn main() -> ExitCode {
             os,
             home: PathBuf::new(),
             local_app_data: None,
+            app_data: None,
             prefix: None,
         },
         Err(error) => {

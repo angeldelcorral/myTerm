@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Application icon (neon `>_` prompt), embedded in the window and the Windows
+  executable, with a Linux launcher entry and an install/uninstall script.
 - Workspace with `myterm-core` (pure library) and `myterm` (GUI binary).
 - Incremental VT/ANSI parser: CSI, SGR (16/256/truecolor), cursor movement,
   erase, insert/delete, scroll, UTF-8, sequences split across reads.

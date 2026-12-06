@@ -1,5 +1,6 @@
 //! myTerm: a fast, native, cross-platform terminal emulator.
 
+mod icon;
 mod keys;
 mod renderer;
 mod terminal;
@@ -64,7 +65,7 @@ impl App {
     }
 
     fn init(&mut self, event_loop: &ActiveEventLoop) {
-        let attributes = Window::default_attributes()
+        let attributes = icon::apply(Window::default_attributes())
             .with_title(self.config.window.title.clone())
             .with_inner_size(LogicalSize::new(
                 self.config.window.width as f64,

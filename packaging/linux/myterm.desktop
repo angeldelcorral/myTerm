@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=myTerm
+GenericName=Terminal Emulator
+Comment=A fast, native, cross-platform terminal emulator
+Exec=myterm
+Icon=myterm
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;prompt;console;
+StartupWMClass=myterm

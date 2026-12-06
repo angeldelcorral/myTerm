@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>myTerm</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a1458"/>
+      <stop offset="0.55" stop-color="#150a33"/>
+      <stop offset="1" stop-color="#0a0518"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff4fa3"/>
+      <stop offset="0.5" stop-color="#7c5cff"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="chev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff3d9a"/>
+      <stop offset="1" stop-color="#ffb02e"/>
+    </linearGradient>
+    <linearGradient id="cur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5ff2ff"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.25" r="0.8">
+      <stop offset="0" stop-color="#ff4fa3" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ff4fa3" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+  </defs>
+
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#rim)"/>
+  <rect x="56" y="56" width="912" height="912" rx="200" fill="url(#bg)"/>
+  <rect x="56" y="56" width="912" height="912" rx="200" fill="url(#glow)"/>
+
+  <g filter="url(#blur)" opacity="0.75">
+    <path d="M262 318 L520 512 L262 706" fill="none" stroke="#ff3d9a" stroke-width="150" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="590" y="580" width="260" height="140" rx="26" fill="#22d3ee"/>
+  </g>
+
+  <path d="M262 318 L520 512 L262 706" fill="none" stroke="url(#chev)" stroke-width="140" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="590" y="580" width="260" height="140" rx="26" fill="url(#cur)"/>
+</svg>

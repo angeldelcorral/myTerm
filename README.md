@@ -64,6 +64,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
+## Install with the icon
+
+The icon lives in `assets/icon/` (`myterm.svg` is the master; run
+`assets/icon/generate.sh` to rebuild the PNG, `.ico` and `.icns` files).
+
+- **Linux:** `cargo build --release -p myterm`, then
+  `packaging/linux/install.sh`. It installs the binary, the launcher entry and
+  the icon under `~/.local` (set `PREFIX=/usr/local` and use `sudo` for a
+  system-wide install; `--uninstall` removes it). The desktop finds the icon
+  through the `myterm` application id.
+- **Windows:** the icon is embedded in `myterm.exe` at build time.
+- **macOS:** `assets/icon/myterm.icns` is ready for an app bundle; no bundle or
+  installer is produced yet.
+
 ## Configuration
 
 myTerm reads `$XDG_CONFIG_HOME/myterm/config.toml`, falling back to

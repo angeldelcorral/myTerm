@@ -24,6 +24,8 @@ struct App {
     renderer: Option<Renderer>,
     terminal: Option<Terminal>,
     modifiers: ModifiersState,
+    /// Set when startup failed, so `main` can exit with a non-zero status.
+    fatal: bool,
 }
 
 impl App {
@@ -37,7 +39,15 @@ impl App {
             renderer: None,
             terminal: None,
             modifiers: ModifiersState::default(),
+            fatal: false,
         }
+    }
+
+    /// Record a startup failure and stop the event loop.
+    fn fail(&mut self, event_loop: &ActiveEventLoop, message: &str) {
+        eprintln!("myterm: {message}");
+        self.fatal = true;
+        event_loop.exit();
     }
 
     fn init(&mut self, event_loop: &ActiveEventLoop) {
@@ -52,8 +62,7 @@ impl App {
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(err) => {
-                eprintln!("myterm: failed to create window: {err}");
-                event_loop.exit();
+                self.fail(event_loop, &format!("failed to create window: {err}"));
                 return;
             }
         };
@@ -61,8 +70,7 @@ impl App {
         let renderer = match Renderer::new(Arc::clone(&window), self.config.font.size, self.theme) {
             Ok(renderer) => renderer,
             Err(err) => {
-                eprintln!("myterm: failed to initialize renderer: {err}");
-                event_loop.exit();
+                self.fail(event_loop, &format!("failed to initialize renderer: {err}"));
                 return;
             }
         };
@@ -71,8 +79,7 @@ impl App {
         let terminal = match Terminal::spawn(&self.config, cols, rows, self.proxy.clone()) {
             Ok(terminal) => terminal,
             Err(err) => {
-                eprintln!("myterm: {err}");
-                event_loop.exit();
+                self.fail(event_loop, &err);
                 return;
             }
         };
@@ -211,5 +218,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
     let mut app = App::new(config, proxy);
     event_loop.run_app(&mut app)?;
+    if app.fatal {
+        std::process::exit(1);
+    }
     Ok(())
 }

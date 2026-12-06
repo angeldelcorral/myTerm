@@ -22,7 +22,7 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 | T3 | S1,S3 | inline | done | App: `renderer.rs` (wgpu 30 + glyphon 0.12), `terminal.rs` (PTY thread → VT parser), `main.rs` (winit 0.30); builds clean, clippy `-D warnings` clean |
 | T4 | S7 | inline | done | README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, ARCHITECTURE, CI (3 OS), issue/PR templates, `docs/config.example.toml` (+ parse test) |
 | T5 | S6 | done | `git init -b feat/bootstrap`; 3 commits (`d80c4c1`, `e4cd10a`, `9772831`); no remote |
-| T6 | S1,S7 | inline | done | `cargo build --release -p myterm` OK (1m48s); running the GUI still needs the user's display session |
+| T6 | S1,S7 | inline | partial | Release build OK (1m48s); binary starts and exits 1 on failure. GUI render blocked here: no Vulkan ICD installed (only loader; Mesa GL path incompatible with the native surface). Needs `sudo pacman -S vulkan-intel` (Intel Haswell iGPU) to verify on this machine. |
 
 ## Log
 
@@ -33,3 +33,4 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 - **L5 (verification):** `cargo test --workspace` → 16 passed; `cargo clippy --workspace --all-targets -- -D warnings` → clean; `cargo build -p myterm` → clean.
 - **L6 (tracking/commits):** local history on `feat/bootstrap` — `d80c4c1` docs+CI, `e4cd10a` core+app (one commit because splitting core from app would break `cargo build` at bisect; `default-members` only covers core), `9772831` feature plan. No remote created (S6). Working tree clean.
 - **L7 (verification):** 17 tests pass (added `shipped_example_config_parses` so `docs/config.example.toml` stays valid); fmt applied; clippy `-D warnings` clean; release binary built. GUI execution pending a desktop display session.
+- **L8 (defect + smoke test):** The binary exited 0 when startup failed; now `App.fatal` makes it exit 1, and the adapter error prints an actionable hint. Smoke test on the user's Omarchy/Hyprland host: `DISPLAY=:0` present, Intel Haswell iGPU + NVIDIA GK107, Mesa GL installed, but **no Vulkan ICD** (`/usr/share/vulkan` absent; only `vulkan-icd-loader`). wgpu 30 reports `gl not compatible with provided surface`, so no adapter. Fix: install `vulkan-intel`. GUI execution remains unverified on this host until then.

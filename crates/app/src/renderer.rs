@@ -128,7 +128,13 @@ impl Renderer {
             force_fallback_adapter: false,
             apply_limit_buckets: false,
         }))
-        .map_err(|err| format!("no compatible GPU adapter found: {err}"))?;
+        .map_err(|err| {
+            format!(
+                "no compatible GPU adapter found: {err}\n\
+                 hint: install a Vulkan driver for your GPU (Arch: `sudo pacman -S vulkan-intel`, \
+                 `vulkan-radeon` or `vulkan-nouveau`) and retry"
+            )
+        })?;
 
         let (device, queue) =
             pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))

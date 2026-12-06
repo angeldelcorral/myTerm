@@ -16,6 +16,8 @@ const HINT: &str = "Up/Down move  Enter confirm  Esc cancel";
 pub struct ShellPicker {
     shells: Vec<String>,
     selected: usize,
+    /// Index of the shell that was running when the picker opened.
+    initial: usize,
 }
 
 impl ShellPicker {
@@ -33,7 +35,11 @@ impl ShellPicker {
                 0
             }
         };
-        Self { shells, selected }
+        Self {
+            shells,
+            selected,
+            initial: selected,
+        }
     }
 
     /// The shells offered, in display order.
@@ -44,6 +50,11 @@ impl ShellPicker {
     /// Index of the highlighted entry.
     pub fn selected_index(&self) -> usize {
         self.selected
+    }
+
+    /// True when the highlighted shell differs from the one already running.
+    pub fn changed(&self) -> bool {
+        self.selected != self.initial
     }
 
     /// The highlighted shell.
@@ -154,6 +165,16 @@ mod tests {
             r"C:\Program Files\PowerShell\pwsh.exe",
         );
         assert_eq!(picker.selected(), "pwsh");
+    }
+
+    #[test]
+    fn changed_is_false_until_another_shell_is_highlighted() {
+        let mut picker = ShellPicker::new(names(&["bash", "zsh"]), "bash");
+        assert!(!picker.changed());
+        picker.select_next();
+        assert!(picker.changed());
+        picker.select_next();
+        assert!(!picker.changed());
     }
 
     #[test]

@@ -130,20 +130,33 @@ impl App {
             Key::Named(NamedKey::Escape) => self.picker = None,
             Key::Named(NamedKey::Enter) => {
                 let shell = picker.selected().to_string();
+                let changed = picker.changed();
                 self.picker = None;
-                self.switch_shell(&shell);
+                // Choosing the running shell just closes the menu.
+                if changed && self.switch_shell(&shell) {
+                    self.remember_shell(&shell);
+                }
             }
             _ => {}
         }
         self.request_redraw();
     }
 
+    /// Persist the chosen shell so the next launch starts with it.
+    fn remember_shell(&self, shell: &str) {
+        let path = Config::default_path();
+        if let Err(err) = Config::save_shell(&path, shell) {
+            eprintln!("myterm: could not save shell to {}: {err}", path.display());
+        }
+    }
+
     /// Replace the running session with a new one using `shell`.
     ///
     /// The new session starts first so a failure keeps the current one.
-    fn switch_shell(&mut self, shell: &str) {
+    /// Returns whether the switch happened.
+    fn switch_shell(&mut self, shell: &str) -> bool {
         let (Some(window), Some(renderer)) = (&self.window, &self.renderer) else {
-            return;
+            return false;
         };
         let (cols, rows) = grid_size(window.inner_size(), renderer.cell_size());
         let mut config = self.config.clone();
@@ -155,8 +168,12 @@ impl App {
                     old.shutdown();
                 }
                 self.config = config;
+                true
             }
-            Err(err) => eprintln!("myterm: could not switch to {shell}: {err}"),
+            Err(err) => {
+                eprintln!("myterm: could not switch to {shell}: {err}");
+                false
+            }
         }
     }
 

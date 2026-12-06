@@ -119,8 +119,9 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   (`ZSH_THEME` / `POSH_THEME`) from config.
 - Shell detection on `PATH` via `Config::available_shells()`.
 - Shell picker: press `Ctrl+Shift+S`, choose with Up/Down and Enter (Esc cancels)
-  to restart the session with another shell. The choice lasts for the running
-  window; set `shell` in the config to make it permanent.
+  to restart the session with another shell. The choice is saved as `shell` in
+  `config.toml` (other keys and comments are preserved), so it applies on the
+  next launch too.
 
 ## Roadmap
 
@@ -129,8 +130,8 @@ Planned, not yet implemented:
 - Alternate screen, mouse reporting and bracketed paste.
 - Text selection, copy/paste and scrollback navigation.
 - Tabs and split panes.
-- **Shell onboarding and persistence.** The picker exists; remembering the
-  choice across launches and a first-run onboarding are planned.
+- **Shell onboarding.** The picker and its persistence exist; a first-run
+  onboarding is planned.
 - **Guided oh-my-zsh / oh-my-posh setup.** Detect zsh and offer to install
   oh-my-zsh on Linux/macOS, and oh-my-posh on Windows; theme selection from
   config already works through `[env]` and `[shell_integration]`. oh-my-zsh is

@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project docs: README, ARCHITECTURE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.
 - GitHub Actions CI on Linux, Windows and macOS (build, test, fmt, clippy).
 - Issue and pull request templates.
-- Shell picker overlay (`Ctrl+Shift+S`) to switch the running shell.
+- Shell picker overlay (`Ctrl+Shift+S`) to switch the running shell; the choice
+  is saved to `config.toml` without rewriting other keys or comments.
 
 ### Changed
 

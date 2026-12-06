@@ -126,6 +126,27 @@ impl Config {
         Self::load_from_str(&text)
     }
 
+    /// Persist `shell` as the top-level `shell` key of the config at `path`.
+    ///
+    /// Only that line is touched: other keys and comments are preserved, and
+    /// the file (and its directory) is created when missing. The write goes to
+    /// a sibling temporary file first so a crash cannot truncate the config.
+    pub fn save_shell(path: &Path, shell: &str) -> Result<(), ConfigError> {
+        let existing = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err.into()),
+        };
+        let updated = set_shell_in_text(&existing, shell);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, updated)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
     /// Load the default config, falling back to built-in defaults.
     pub fn load_default() -> Self {
         Self::load(&Self::default_path()).unwrap_or_default()
@@ -208,6 +229,42 @@ impl Config {
     }
 }
 
+/// Return `text` with its top-level `shell` key set to `shell`.
+///
+/// An existing top-level `shell = ...` line is replaced in place. Otherwise a
+/// new line is inserted before the first `[table]` header (top-level keys must
+/// precede tables in TOML), or appended when the file has no tables.
+fn set_shell_in_text(text: &str, shell: &str) -> String {
+    let value = toml::Value::String(shell.to_string());
+    let new_line = format!("shell = {value}");
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+
+    let first_table = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with('['))
+        .unwrap_or(lines.len());
+    let existing = lines[..first_table].iter().position(|line| {
+        let trimmed = line.trim_start();
+        trimmed
+            .strip_prefix("shell")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    });
+
+    match existing {
+        Some(index) => lines[index] = new_line,
+        None => {
+            lines.insert(first_table, new_line);
+            // Keep a blank line between the new key and the table that follows.
+            if first_table < lines.len() - 1 {
+                lines.insert(first_table + 1, String::new());
+            }
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
 /// Shell names to look for, in preference order.
 fn shell_candidates() -> &'static [&'static str] {
     #[cfg(windows)]
@@ -242,6 +299,76 @@ fn executable_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shell_of(text: &str) -> Option<String> {
+        Config::load_from_str(text).unwrap().shell
+    }
+
+    #[test]
+    fn set_shell_creates_the_key_in_an_empty_file() {
+        let out = set_shell_in_text("", "zsh");
+        assert_eq!(out, "shell = \"zsh\"\n");
+        assert_eq!(shell_of(&out).as_deref(), Some("zsh"));
+    }
+
+    #[test]
+    fn set_shell_replaces_an_existing_top_level_line_and_keeps_comments() {
+        let text = "# my config\nshell = \"bash\"  \nscrollback = 500\n[font]\nsize = 12.0\n";
+        let out = set_shell_in_text(text, "zsh");
+        assert_eq!(
+            out,
+            "# my config\nshell = \"zsh\"\nscrollback = 500\n[font]\nsize = 12.0\n"
+        );
+    }
+
+    #[test]
+    fn set_shell_inserts_before_the_first_table() {
+        let text = "scrollback = 500\n\n[font]\nsize = 12.0\n";
+        let out = set_shell_in_text(text, "fish");
+        let config = Config::load_from_str(&out).unwrap();
+        assert_eq!(config.shell.as_deref(), Some("fish"));
+        assert_eq!(config.scrollback, 500);
+        assert_eq!(config.font.size, 12.0);
+        assert!(out.find("shell =").unwrap() < out.find("[font]").unwrap());
+    }
+
+    #[test]
+    fn set_shell_ignores_commented_and_table_scoped_shell_keys() {
+        let text = "# shell = \"/bin/zsh\"\n[env]\nshell = \"inner\"\n";
+        let out = set_shell_in_text(text, "bash");
+        let config = Config::load_from_str(&out).unwrap();
+        assert_eq!(config.shell.as_deref(), Some("bash"));
+        assert_eq!(config.env.get("shell").map(String::as_str), Some("inner"));
+        assert!(out.contains("# shell = \"/bin/zsh\""));
+    }
+
+    #[test]
+    fn set_shell_escapes_windows_paths() {
+        let path = r"C:\Program Files\PowerShell\7\pwsh.exe";
+        let out = set_shell_in_text("", path);
+        assert_eq!(shell_of(&out).as_deref(), Some(path));
+    }
+
+    #[test]
+    fn save_shell_writes_creates_directories_and_preserves_the_rest() {
+        let dir = std::env::temp_dir().join(format!("myterm-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("nested").join("config.toml");
+
+        Config::save_shell(&path, "zsh").unwrap();
+        assert_eq!(Config::load(&path).unwrap().shell.as_deref(), Some("zsh"));
+
+        std::fs::write(&path, "# keep me\nshell = \"zsh\"\n[font]\nsize = 20.0\n").unwrap();
+        Config::save_shell(&path, "bash").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep me"));
+        let config = Config::load_from_str(&text).unwrap();
+        assert_eq!(config.shell.as_deref(), Some("bash"));
+        assert_eq!(config.font.size, 20.0);
+        assert!(!path.with_extension("toml.tmp").exists());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn defaults_roundtrip_through_toml() {

@@ -562,7 +562,7 @@ mod tests {
         let h = home();
         let m = Model::new(env_in(&h), Err(PayloadError::MissingBinary));
         assert_eq!(m.items(), vec![MenuItem::Quit]);
-        let text = screen_text(&m);
+        let text = screen_text(&m).replace('\\', "/");
         assert!(text.contains("cargo build --release -p myterm"), "{text}");
         std::fs::remove_dir_all(&h).unwrap();
     }
@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn the_menu_shows_the_system_the_location_and_the_status() {
         let m = Model::new(env_in(Path::new("/h")), Ok(payload()));
-        let text = screen_text(&m);
+        let text = screen_text(&m).replace('\\', "/");
         assert!(text.contains("myTerm installer"), "{text}");
         assert!(text.contains("Linux"), "{text}");
         assert!(text.contains("/h/.local"), "{text}");
@@ -700,7 +700,7 @@ mod tests {
     fn the_confirm_screen_lists_the_files_it_will_write() {
         let mut m = Model::new(env_in(Path::new("/h")), Ok(payload()));
         press(&mut m, &[Key::Enter]);
-        let text = screen_text(&m);
+        let text = screen_text(&m).replace('\\', "/");
         assert!(text.contains("/h/.local/bin/myterm"), "{text}");
         assert!(text.contains("Enter"), "key hint: {text}");
     }
@@ -724,7 +724,7 @@ mod tests {
     #[test]
     fn the_selected_item_is_marked() {
         let m = Model::new(env_in(Path::new("/h")), Ok(payload()));
-        let text = screen_text(&m);
+        let text = screen_text(&m).replace('\\', "/");
         let line = text.lines().find(|l| l.contains("Install myTerm")).unwrap();
         assert!(line.contains('>'), "marker missing: {line:?}");
         let quit = text.lines().find(|l| l.contains("Quit")).unwrap();

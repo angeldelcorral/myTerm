@@ -15,8 +15,8 @@ if [ "${1:-}" = "--target" ]; then
   dir="target/$2/release"
 fi
 
-cargo build --release -p myterm "${target_args[@]}"
+cargo build --release -p myterm ${target_args[@]+"${target_args[@]}"}
 exe=""
 case "${2:-$(uname -s)}" in *windows* | MINGW* | MSYS*) exe=".exe" ;; esac
-MYTERM_BIN="$PWD/$dir/myterm$exe" cargo build --release -p myterm-installer "${target_args[@]}"
+MYTERM_BIN="$PWD/$dir/myterm$exe" cargo build --release -p myterm-installer ${target_args[@]+"${target_args[@]}"}
 echo "installer: $dir/myterm-installer$exe"

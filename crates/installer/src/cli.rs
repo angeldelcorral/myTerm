@@ -494,7 +494,11 @@ mod tests {
         let r = go(opts(Action::Install, true, false), &h, Ok(payload()), "");
         assert_eq!(r.code, 0, "{}", r.err);
         assert_eq!(std::fs::read(h.join(".local/bin/myterm")).unwrap(), b"BIN");
-        assert!(r.out.contains(".local/bin/myterm"), "{}", r.out);
+        assert!(
+            r.out.replace('\\', "/").contains(".local/bin/myterm"),
+            "{}",
+            r.out
+        );
         assert!(r.out.contains("installed"), "{}", r.out);
         assert!(
             !r.out.contains("Proceed"),
@@ -509,7 +513,7 @@ mod tests {
         let h = home();
         let r = go(opts(Action::Install, true, true), &h, Ok(payload()), "");
         assert_eq!(r.code, 0);
-        assert!(r.out.contains(".local/bin/myterm"));
+        assert!(r.out.replace('\\', "/").contains(".local/bin/myterm"));
         assert!(r.out.to_lowercase().contains("dry run"), "{}", r.out);
         assert!(!h.join(".local").exists());
         std::fs::remove_dir_all(&h).unwrap();
@@ -596,7 +600,11 @@ mod tests {
             Err(PayloadError::MissingBinary),
             "n\n",
         );
-        assert!(r.out.contains(".local/bin/myterm"), "{}", r.out);
+        assert!(
+            r.out.replace('\\', "/").contains(".local/bin/myterm"),
+            "{}",
+            r.out
+        );
         assert!(
             !r.out.contains("16x16/apps/myterm.png.myterm"),
             "no phantom entries"

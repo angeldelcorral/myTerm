@@ -17,5 +17,5 @@ pub use config::Config;
 pub use grid::Grid;
 pub use picker::ShellPicker;
 pub use pty::{PtyError, PtyReader, PtySession};
-pub use setup::{SetupAction, SetupMenu};
+pub use setup::{command_line, SetupAction, SetupMenu};
 pub use vt::VtParser;

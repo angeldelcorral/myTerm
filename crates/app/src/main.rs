@@ -5,7 +5,7 @@ mod terminal;
 
 use std::sync::Arc;
 
-use myterm_core::{Config, SetupAction, SetupMenu, ShellPicker};
+use myterm_core::{command_line, Config, SetupAction, SetupMenu, ShellPicker};
 use renderer::{grid_size, Renderer, Theme};
 use terminal::{Terminal, UserEvent};
 use winit::application::ApplicationHandler;
@@ -117,7 +117,7 @@ impl App {
     fn toggle_setup(&mut self) {
         self.picker = None;
         if self.setup.take().is_none() {
-            self.setup = Some(SetupMenu::detect());
+            self.setup = Some(SetupMenu::detect(&self.config.resolved_shell()));
         }
         self.request_redraw();
     }
@@ -143,12 +143,13 @@ impl App {
         match action {
             SetupAction::None => {}
             SetupAction::Close => self.setup = None,
-            SetupAction::Run(command) => {
+            SetupAction::Run(commands) => {
                 self.setup = None;
-                // The command is typed into the user's own shell, so it and its
-                // output stay visible and the user can interrupt it with Ctrl+C.
+                // The commands are typed into the user's own shell, so they and
+                // their output stay visible and Ctrl+C interrupts them.
+                let line = command_line(&commands, &self.config.resolved_shell());
                 if let Some(terminal) = &mut self.terminal {
-                    terminal.write(command.as_bytes());
+                    terminal.write(line.as_bytes());
                     terminal.write(b"\r");
                 }
             }

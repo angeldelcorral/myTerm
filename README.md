@@ -118,11 +118,15 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
 - Per-profile environment variables plus oh-my-zsh / oh-my-posh theme selection
   (`ZSH_THEME` / `POSH_THEME`) from config.
 - Shell detection on `PATH` via `Config::available_shells()`.
-- Install menu: press `Ctrl+Shift+I` to install oh-my-zsh (Linux/macOS) or
-  oh-my-posh. It shows the exact official command and its source, and only after
-  you confirm types it into your terminal, so it runs in plain sight and can be
-  interrupted with Ctrl+C. myTerm downloads and edits nothing itself, and shell
-  startup files are never modified.
+- Set-up menu: press `Ctrl+Shift+I`. It detects your OS and current shell and
+  offers only what fits: bash + oh-my-bash and zsh + oh-my-zsh on Linux/macOS,
+  oh-my-posh (works on every OS) and, on Windows, PowerShell 7 + oh-my-posh
+  (oh-my-zsh/oh-my-bash need WSL or MSYS2). Missing prerequisites (zsh, git,
+  PowerShell) become a first step using your package manager or winget. It shows
+  every exact command, its source and any warning (oh-my-bash replaces
+  `~/.bashrc`, keeping a backup), and only after you confirm types them into your
+  terminal so they run in plain sight and Ctrl+C stops them. myTerm downloads and
+  edits nothing itself.
 - Shell picker: press `Ctrl+Shift+S`, choose with Up/Down and Enter (Esc cancels)
   to restart the session with another shell. The choice is saved as `shell` in
   `config.toml` (other keys and comments are preserved), so it applies on the

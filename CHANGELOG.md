@@ -20,8 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project docs: README, ARCHITECTURE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.
 - GitHub Actions CI on Linux, Windows and macOS (build, test, fmt, clippy).
 - Issue and pull request templates.
-- Install menu (`Ctrl+Shift+I`) for oh-my-zsh and oh-my-posh: shows the official
-  command and source, then types it into the terminal after confirmation.
+- OS-aware set-up menu (`Ctrl+Shift+I`): bash + oh-my-bash, zsh + oh-my-zsh,
+  oh-my-posh and PowerShell + oh-my-posh per platform, with prerequisite steps,
+  the exact official commands and warnings shown before anything is typed into
+  the terminal.
 - Shell picker overlay (`Ctrl+Shift+S`) to switch the running shell; the choice
   is saved to `config.toml` without rewriting other keys or comments.
 

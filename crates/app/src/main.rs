@@ -5,7 +5,7 @@ mod terminal;
 
 use std::sync::Arc;
 
-use myterm_core::Config;
+use myterm_core::{Config, ShellPicker};
 use renderer::{grid_size, Renderer, Theme};
 use terminal::{Terminal, UserEvent};
 use winit::application::ApplicationHandler;
@@ -23,6 +23,10 @@ struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     terminal: Option<Terminal>,
+    /// Shell menu overlay; while open it receives all keyboard input.
+    picker: Option<ShellPicker>,
+    /// Id given to the next spawned session.
+    next_session_id: u64,
     modifiers: ModifiersState,
     /// Set when startup failed, so `main` can exit with a non-zero status.
     fatal: bool,
@@ -38,6 +42,8 @@ impl App {
             window: None,
             renderer: None,
             terminal: None,
+            picker: None,
+            next_session_id: 0,
             modifiers: ModifiersState::default(),
             fatal: false,
         }
@@ -82,7 +88,13 @@ impl App {
         };
 
         let (cols, rows) = grid_size(window.inner_size(), renderer.cell_size());
-        let terminal = match Terminal::spawn(&self.config, cols, rows, self.proxy.clone()) {
+        let terminal = match Terminal::spawn(
+            self.take_session_id(),
+            &self.config,
+            cols,
+            rows,
+            self.proxy.clone(),
+        ) {
             Ok(terminal) => terminal,
             Err(err) => {
                 self.fail(event_loop, &err);
@@ -94,6 +106,62 @@ impl App {
         self.renderer = Some(renderer);
         self.terminal = Some(terminal);
         self.request_redraw();
+    }
+
+    fn take_session_id(&mut self) -> u64 {
+        let id = self.next_session_id;
+        self.next_session_id += 1;
+        id
+    }
+
+    /// Open the shell menu, or close it when already open.
+    fn toggle_picker(&mut self) {
+        if self.picker.take().is_none() {
+            let current = self.config.resolved_shell();
+            self.picker = Some(ShellPicker::new(Config::available_shells(), &current));
+        }
+        self.request_redraw();
+    }
+
+    /// Handle a key while the menu is open. Every key is consumed.
+    fn on_picker_key(&mut self, event: &KeyEvent) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        match &event.logical_key {
+            Key::Named(NamedKey::ArrowUp) => picker.select_previous(),
+            Key::Named(NamedKey::ArrowDown) => picker.select_next(),
+            Key::Named(NamedKey::Escape) => self.picker = None,
+            Key::Named(NamedKey::Enter) => {
+                let shell = picker.selected().to_string();
+                self.picker = None;
+                self.switch_shell(&shell);
+            }
+            _ => {}
+        }
+        self.request_redraw();
+    }
+
+    /// Replace the running session with a new one using `shell`.
+    ///
+    /// The new session starts first so a failure keeps the current one.
+    fn switch_shell(&mut self, shell: &str) {
+        let (Some(window), Some(renderer)) = (&self.window, &self.renderer) else {
+            return;
+        };
+        let (cols, rows) = grid_size(window.inner_size(), renderer.cell_size());
+        let mut config = self.config.clone();
+        config.shell = Some(shell.to_string());
+        let id = self.take_session_id();
+        match Terminal::spawn(id, &config, cols, rows, self.proxy.clone()) {
+            Ok(terminal) => {
+                if let Some(mut old) = self.terminal.replace(terminal) {
+                    old.shutdown();
+                }
+                self.config = config;
+            }
+            Err(err) => eprintln!("myterm: could not switch to {shell}: {err}"),
+        }
     }
 
     fn request_redraw(&self) {
@@ -117,7 +185,13 @@ impl App {
             return;
         };
         let (grid, cursor) = terminal.snapshot();
-        renderer.render(&grid, cursor);
+        match &self.picker {
+            Some(picker) => {
+                // Off-screen cursor row hides the block cursor behind the menu.
+                renderer.render(&picker.render(grid.cols(), grid.rows()), (usize::MAX, 0));
+            }
+            None => renderer.render(&grid, cursor),
+        }
     }
 
     fn on_key(&mut self, event: &KeyEvent) {
@@ -126,6 +200,14 @@ impl App {
         }
 
         let ctrl = self.modifiers.control_key();
+        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 's') {
+            self.toggle_picker();
+            return;
+        }
+        if self.picker.is_some() {
+            self.on_picker_key(event);
+            return;
+        }
         let Some(terminal) = &mut self.terminal else {
             return;
         };
@@ -165,6 +247,10 @@ impl App {
     }
 }
 
+fn is_character(key: &Key, wanted: char) -> bool {
+    matches!(key, Key::Character(text) if text.chars().next().is_some_and(|c| c.eq_ignore_ascii_case(&wanted)))
+}
+
 fn control_code(ch: char) -> Option<u8> {
     match ch {
         'a'..='z' => Some(ch as u8 - b'a' + 1),
@@ -189,7 +275,12 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Wake => self.request_redraw(),
-            UserEvent::Exit => event_loop.exit(),
+            UserEvent::Exit(id) => {
+                // A session replaced by a shell switch also ends; ignore it.
+                if self.terminal.as_ref().is_some_and(|t| t.id() == id) {
+                    event_loop.exit();
+                }
+            }
         }
     }
 

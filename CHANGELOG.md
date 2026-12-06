@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project docs: README, ARCHITECTURE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.
 - GitHub Actions CI on Linux, Windows and macOS (build, test, fmt, clippy).
 - Issue and pull request templates.
+- Shell picker overlay (`Ctrl+Shift+S`) to switch the running shell.
+
+### Fixed
+
+- Window never appeared: frames are now presented with `queue.present`.
+- GL fallback on GPUs without usable Vulkan (display handle passed to wgpu).
+- Background rendered too light on sRGB surfaces (clear color is now linear).
 
 ## [0.1.0] - TBD
 

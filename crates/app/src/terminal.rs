@@ -14,12 +14,14 @@ use winit::event_loop::EventLoopProxy;
 pub enum UserEvent {
     /// New terminal output is ready to be drawn.
     Wake,
-    /// The child process ended; the application should exit.
-    Exit,
+    /// The session with this id ended. Sessions replaced by a shell switch
+    /// also report here, so the application must ignore stale ids.
+    Exit(u64),
 }
 
 /// A running terminal session.
 pub struct Terminal {
+    id: u64,
     pty: PtySession,
     parser: Arc<Mutex<VtParser>>,
 }
@@ -27,6 +29,7 @@ pub struct Terminal {
 impl Terminal {
     /// Spawn the configured shell and begin streaming its output.
     pub fn spawn(
+        id: u64,
         config: &Config,
         cols: u16,
         rows: u16,
@@ -46,10 +49,15 @@ impl Terminal {
 
         std::thread::Builder::new()
             .name("myterm-pty-reader".to_string())
-            .spawn(move || read_loop(reader, shared, proxy))
+            .spawn(move || read_loop(id, reader, shared, proxy))
             .map_err(|err| format!("failed to start reader thread: {err}"))?;
 
-        Ok(Self { pty, parser })
+        Ok(Self { id, pty, parser })
+    }
+
+    /// Identifier used to match this session's [`UserEvent::Exit`].
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// Send raw bytes (already encoded as terminal input) to the child.
@@ -87,6 +95,7 @@ impl Terminal {
 }
 
 fn read_loop(
+    id: u64,
     mut reader: myterm_core::PtyReader,
     parser: Arc<Mutex<VtParser>>,
     proxy: EventLoopProxy<UserEvent>,
@@ -110,5 +119,5 @@ fn read_loop(
             Err(_) => break,
         }
     }
-    let _ = proxy.send_event(UserEvent::Exit);
+    let _ = proxy.send_event(UserEvent::Exit(id));
 }

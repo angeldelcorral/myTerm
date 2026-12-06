@@ -1,0 +1,33 @@
+# Feature: myTerm — a fast, native, cross-platform terminal emulator
+
+Objective: ship an MIT-licensed Rust terminal emulator (iTerm2 alternative) for Linux, Windows and macOS.
+Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test --workspace` (core is headless-testable).
+
+## Specs
+
+- **S1 — Cross-platform.** The emulator must build and run on Linux, Windows and macOS. Rust with `winit` + `wgpu` + `portable-pty` gives one codebase for all three; PTY uses Unix PTY and Windows ConPTY via `portable-pty`.
+- **S2 — License.** MIT. The project ships a `LICENSE` file (MIT). Implementation is clean-room; no GPL (iTerm2) source is copied, because a GPL fork cannot be relicensed MIT.
+- **S3 — Language.** Rust ("el lenguaje mas veloz y ligero"). Performance-critical core is a pure library crate `myterm-core`; the GPU/app layer is a separate binary crate `myterm`.
+- **S4 — Name and identity.** The project is named **myTerm**; binary `myterm`; config directory `myterm`.
+- **S5 — Start the whole project.** "inicia todo el proyecto, no hay carpeta ni repositorio en github". Workspace scaffolding, core emulation, app frontend, docs and CI must exist from the start.
+- **S6 — No remote without permission.** Do not create or push a GitHub remote without explicit permission. Local git history only.
+- **S7 — Professional open-source quality.** README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, ARCHITECTURE, license, CI on 3 OSes, issue/PR templates, formatting and lint gates.
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|----|-------|-------|--------|----------|
+| T1 | S3,S5 | inline | done | Workspace `Cargo.toml`, `rust-toolchain.toml`, `.gitignore`, `.editorconfig`, MIT `LICENSE`, `crates/core`, `crates/app` |
+| T2 | S3,S7 | inline | done | Core: `cell.rs`, `grid.rs`, `vt.rs`, `pty.rs`, `config.rs`; 16/16 tests pass |
+| T3 | S1,S3 | inline | done | App: `renderer.rs` (wgpu 30 + glyphon 0.12), `terminal.rs` (PTY thread → VT parser), `main.rs` (winit 0.30); builds clean, clippy `-D warnings` clean |
+| T4 | S7 | inline | done | README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, ARCHITECTURE, CI (3 OS), issue/PR templates, `docs/config.example.toml` (+ parse test) |
+| T5 | S6 | in progress | `git init` + work-unit commits on `feat/bootstrap`; no remote |
+| T6 | S1,S7 | inline | done | `cargo build --release -p myterm` OK (1m48s); running the GUI still needs the user's display session |
+
+## Log
+
+- **L1 (original request, verbatim excerpts):** "inicia todo el proyecto, no hay carpeta ni repositorio en github, el nombre es myTerm." · "MIT o Open Source" · "el lenguaje mas veloz y ligero" · must work on "Linux, Windows, y macOS".
+- **L2 (decision):** Rust + `winit` + `wgpu` + `portable-pty` + `glyphon`, own VT parser. Rejected egui/iced/slint/Tauri and GPL iTerm2 fork.
+- **L3 (fix):** `glyphon 0.12` depends on `wgpu 30`, not 24 — aligned app `wgpu` to `30`. Committed history must reflect final versions.
+- **L4 (fix):** wgpu 30 surface API — `Instance::default()`, `request_adapter → Result`, `request_device(&DeviceDescriptor::default())`, `CurrentSurfaceTexture` enum, frame presents on `Drop`, `RenderPassColorAttachment.depth_slice`, `RenderPassDescriptor.multiview_mask`.
+- **L5 (verification):** `cargo test --workspace` → 16 passed; `cargo clippy --workspace --all-targets -- -D warnings` → clean; `cargo build -p myterm` → clean.

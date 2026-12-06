@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Saving a shell name containing control characters no longer corrupts
+  `config.toml`.
+- CI token is read-only.
 - A lost or outdated GPU surface is now reconfigured and redrawn instead of
   leaving the window blank.
 - Private CSI sequences, truncated UTF-8 and unterminated OSC strings no longer

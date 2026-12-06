@@ -265,9 +265,30 @@ impl Config {
 /// An existing top-level `shell = ...` line is replaced in place. Otherwise a
 /// new line is inserted before the first `[table]` header (top-level keys must
 /// precede tables in TOML), or appended when the file has no tables.
+/// `value` as a single-line TOML basic string.
+///
+/// `toml::Value`'s `Display` switches to a multi-line string when the value
+/// contains newlines, which breaks the line-based edit in [`set_shell_in_text`].
+fn toml_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn set_shell_in_text(text: &str, shell: &str) -> String {
-    let value = toml::Value::String(shell.to_string());
-    let new_line = format!("shell = {value}");
+    let new_line = format!("shell = {}", toml_string(shell));
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
 
     let first_table = lines
@@ -550,5 +571,36 @@ mod tests {
         assert!(!found.contains(&"bash".to_string()));
 
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn repeated_saves_with_control_characters_keep_the_file_valid() {
+        let dir = std::env::temp_dir().join(format!("myterm-ctl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "scrollback = 7\n[env]\nA = \"b\"\n").unwrap();
+        for shell in [
+            "zsh\"\n[env]\nPATH=\"/tmp/x\"\n#",
+            "a\\b\r\nshell=\"x\"",
+            "tab\there\u{1b}[31m\u{0}",
+            "plain",
+        ] {
+            Config::save_shell(&path, shell).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(text.matches("shell =").count(), 1, "{text:?}");
+            let config = Config::load(&path).unwrap();
+            assert_eq!(config.shell.as_deref(), Some(shell));
+            assert_eq!(config.scrollback, 7);
+            assert_eq!(config.env.len(), 1, "nothing may leak into [env]");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn quoted_values_are_always_a_single_line() {
+        let quoted = toml_string("a\nb\"c\\d\u{7f}");
+        assert!(!quoted.contains('\n'));
+        assert!(quoted.starts_with('"') && quoted.ends_with('"'));
     }
 }

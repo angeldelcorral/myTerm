@@ -18,7 +18,7 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 | ID | Specs | Route | Status | Evidence |
 |----|-------|-------|--------|----------|
 | T1 | S3,S5 | inline | done | Workspace `Cargo.toml`, `rust-toolchain.toml`, `.gitignore`, `.editorconfig`, MIT `LICENSE`, `crates/core`, `crates/app` |
-| T2 | S3,S7 | inline | done | Core: `cell.rs`, `grid.rs`, `vt.rs`, `pty.rs`, `config.rs`; 16/16 tests pass |
+| T2 | S3,S7 | inline | done | Core: `cell.rs`, `grid.rs`, `vt.rs`, `pty.rs`, `config.rs`; 17/17 tests pass |
 | T3 | S1,S3 | inline | done | App: `renderer.rs` (wgpu 30 + glyphon 0.12), `terminal.rs` (PTY thread → VT parser), `main.rs` (winit 0.30); builds clean, clippy `-D warnings` clean |
 | T4 | S7 | inline | done | README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, ARCHITECTURE, CI (3 OS), issue/PR templates, `docs/config.example.toml` (+ parse test) |
 | T5 | S6 | done | `git init -b feat/bootstrap`; 3 commits (`d80c4c1`, `e4cd10a`, `9772831`); no remote |

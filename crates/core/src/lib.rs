@@ -11,6 +11,7 @@ pub mod picker;
 pub mod pty;
 pub mod setup;
 pub mod vt;
+pub mod welcome;
 
 pub use cell::{Attrs, Cell, Color};
 pub use config::Config;

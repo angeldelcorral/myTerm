@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   oh-my-posh and PowerShell + oh-my-posh per platform, with prerequisite steps,
   the exact official commands and warnings shown before anything is typed into
   the terminal.
+- First-run welcome screen (shown only when no `config.toml` exists) with
+  shortcuts to the shell picker and the set-up menu.
 - Shell picker overlay (`Ctrl+Shift+S`) to switch the running shell; the choice
   is saved to `config.toml` without rewriting other keys or comments.
 

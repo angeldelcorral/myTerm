@@ -118,6 +118,10 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
 - Per-profile environment variables plus oh-my-zsh / oh-my-posh theme selection
   (`ZSH_THEME` / `POSH_THEME`) from config.
 - Shell detection on `PATH` via `Config::available_shells()`.
+- First-run welcome: when no `config.toml` exists, myTerm shows the detected OS
+  and shell and lets you press `S` (choose a shell), `I` (set up shell tools) or
+  `Enter` (continue). Dismissing it creates a minimal `config.toml` (a comment
+  only, so defaults are not frozen) and it never appears again.
 - Set-up menu: press `Ctrl+Shift+I`. It detects your OS and current shell and
   offers only what fits: bash + oh-my-bash and zsh + oh-my-zsh on Linux/macOS,
   oh-my-posh (works on every OS) and, on Windows, PowerShell 7 + oh-my-posh
@@ -139,8 +143,6 @@ Planned, not yet implemented:
 - Alternate screen, mouse reporting and bracketed paste.
 - Text selection, copy/paste and scrollback navigation.
 - Tabs and split panes.
-- **Shell onboarding.** The picker and its persistence exist; a first-run
-  onboarding is planned.
 - **Automatic prompt activation.** After installing oh-my-posh or oh-my-zsh you
   still add the init line to your shell profile yourself; the menu tells you
   which one.

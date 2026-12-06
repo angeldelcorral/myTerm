@@ -27,6 +27,8 @@ struct App {
     picker: Option<ShellPicker>,
     /// Install menu for oh-my-zsh / oh-my-posh; mutually exclusive with `picker`.
     setup: Option<SetupMenu>,
+    /// First-run welcome screen; it takes all keyboard input while shown.
+    welcome: bool,
     /// Id given to the next spawned session.
     next_session_id: u64,
     modifiers: ModifiersState,
@@ -46,6 +48,7 @@ impl App {
             terminal: None,
             picker: None,
             setup: None,
+            welcome: false,
             next_session_id: 0,
             modifiers: ModifiersState::default(),
             fatal: false,
@@ -104,6 +107,7 @@ impl App {
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.terminal = Some(terminal);
+        self.welcome = Config::is_first_run(&Config::default_path());
         self.request_redraw();
     }
 
@@ -111,6 +115,32 @@ impl App {
         let id = self.next_session_id;
         self.next_session_id += 1;
         id
+    }
+
+    /// Close the welcome screen and record that it was seen.
+    fn dismiss_welcome(&mut self) {
+        self.welcome = false;
+        let path = Config::default_path();
+        if let Err(err) = Config::mark_onboarded(&path) {
+            eprintln!("myterm: could not create {}: {err}", path.display());
+        }
+    }
+
+    /// Handle a key on the welcome screen. Every key is consumed.
+    fn on_welcome_key(&mut self, event: &KeyEvent) {
+        if is_character(&event.logical_key, 's') {
+            self.dismiss_welcome();
+            self.toggle_picker();
+        } else if is_character(&event.logical_key, 'i') {
+            self.dismiss_welcome();
+            self.toggle_setup();
+        } else if matches!(
+            event.logical_key,
+            Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Escape)
+        ) {
+            self.dismiss_welcome();
+        }
+        self.request_redraw();
     }
 
     /// Open the install menu, or close it when already open.
@@ -246,6 +276,19 @@ impl App {
             return;
         };
         let (grid, cursor) = terminal.snapshot();
+        if self.welcome {
+            let shell = self.config.resolved_shell();
+            let path = Config::default_path();
+            let screen = myterm_core::welcome::render(
+                myterm_core::setup::TargetOs::current().label(),
+                &shell,
+                &path.display().to_string(),
+                grid.cols(),
+                grid.rows(),
+            );
+            renderer.render(&screen, (usize::MAX, 0));
+            return;
+        }
         match (&self.setup, &self.picker) {
             (Some(menu), _) => {
                 renderer.render(&menu.render(grid.cols(), grid.rows()), (usize::MAX, 0));
@@ -263,6 +306,10 @@ impl App {
             return;
         }
 
+        if self.welcome {
+            self.on_welcome_key(event);
+            return;
+        }
         let ctrl = self.modifiers.control_key();
         if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 's') {
             self.toggle_picker();

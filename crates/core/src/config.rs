@@ -126,6 +126,37 @@ impl Config {
         Self::load_from_str(&text)
     }
 
+    /// True when `path` does not exist yet, which is how a first launch is
+    /// detected.
+    pub fn is_first_run(path: &Path) -> bool {
+        !path.exists()
+    }
+
+    /// Create a minimal config at `path` so the first-run welcome is not shown
+    /// again. An existing file is never touched. Only a comment is written, so
+    /// built-in defaults keep applying and are not frozen into the file.
+    pub fn mark_onboarded(path: &Path) -> Result<(), ConfigError> {
+        use std::io::Write;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut file) => {
+                file.write_all(
+                    b"# myTerm configuration. Every option is optional; see\n\
+                      # docs/config.example.toml in the project for all of them.\n",
+                )?;
+                Ok(())
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
     /// Persist `shell` as the top-level `shell` key of the config at `path`.
     ///
     /// Only that line is touched: other keys and comments are preserved, and
@@ -316,6 +347,42 @@ mod tests {
 
     fn shell_of(text: &str) -> Option<String> {
         Config::load_from_str(text).unwrap().shell
+    }
+
+    #[test]
+    fn first_run_is_detected_and_onboarding_is_marked_once() {
+        let dir = std::env::temp_dir().join(format!("myterm-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sub").join("config.toml");
+
+        assert!(Config::is_first_run(&path));
+        Config::mark_onboarded(&path).unwrap();
+        assert!(!Config::is_first_run(&path));
+        // Comment only: parses to the untouched defaults.
+        assert_eq!(Config::load(&path).unwrap(), Config::default());
+
+        // An existing config is never overwritten.
+        std::fs::write(&path, "scrollback = 42\n").unwrap();
+        Config::mark_onboarded(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap().scrollback, 42);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_shell_after_onboarding_keeps_the_header_comment() {
+        let dir = std::env::temp_dir().join(format!("myterm-first2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        Config::mark_onboarded(&path).unwrap();
+        Config::save_shell(&path, "zsh").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# myTerm configuration."));
+        assert_eq!(
+            Config::load_from_str(&text).unwrap().shell.as_deref(),
+            Some("zsh")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

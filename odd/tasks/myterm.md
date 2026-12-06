@@ -21,7 +21,7 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 | T2 | S3,S7 | inline | done | Core: `cell.rs`, `grid.rs`, `vt.rs`, `pty.rs`, `config.rs`; 16/16 tests pass |
 | T3 | S1,S3 | inline | done | App: `renderer.rs` (wgpu 30 + glyphon 0.12), `terminal.rs` (PTY thread → VT parser), `main.rs` (winit 0.30); builds clean, clippy `-D warnings` clean |
 | T4 | S7 | inline | done | README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, ARCHITECTURE, CI (3 OS), issue/PR templates, `docs/config.example.toml` (+ parse test) |
-| T5 | S6 | in progress | `git init` + work-unit commits on `feat/bootstrap`; no remote |
+| T5 | S6 | done | `git init -b feat/bootstrap`; 3 commits (`d80c4c1`, `e4cd10a`, `9772831`); no remote |
 | T6 | S1,S7 | inline | done | `cargo build --release -p myterm` OK (1m48s); running the GUI still needs the user's display session |
 
 ## Log
@@ -31,3 +31,5 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 - **L3 (fix):** `glyphon 0.12` depends on `wgpu 30`, not 24 — aligned app `wgpu` to `30`. Committed history must reflect final versions.
 - **L4 (fix):** wgpu 30 surface API — `Instance::default()`, `request_adapter → Result`, `request_device(&DeviceDescriptor::default())`, `CurrentSurfaceTexture` enum, frame presents on `Drop`, `RenderPassColorAttachment.depth_slice`, `RenderPassDescriptor.multiview_mask`.
 - **L5 (verification):** `cargo test --workspace` → 16 passed; `cargo clippy --workspace --all-targets -- -D warnings` → clean; `cargo build -p myterm` → clean.
+- **L6 (tracking/commits):** local history on `feat/bootstrap` — `d80c4c1` docs+CI, `e4cd10a` core+app (one commit because splitting core from app would break `cargo build` at bisect; `default-members` only covers core), `9772831` feature plan. No remote created (S6). Working tree clean.
+- **L7 (verification):** 17 tests pass (added `shipped_example_config_parses` so `docs/config.example.toml` stays valid); fmt applied; clippy `-D warnings` clean; release binary built. GUI execution pending a desktop display session.

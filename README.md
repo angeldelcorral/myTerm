@@ -27,7 +27,8 @@ way. It is inspired by the ergonomics of iTerm2 but shares no code with it.
 ```
 crates/
 ├── core/   myterm-core  — VT parser, screen grid, scrollback, PTY, config
-└── app/    myterm       — winit window, wgpu surface, glyphon text, input
+├── app/    myterm       — winit window, wgpu surface, glyphon text, input
+└── installer/ myterm-installer — self-contained TUI installer that embeds myTerm
 ```
 
 The PTY is read on a dedicated thread, parsed incrementally into a `Grid`, and
@@ -64,19 +65,69 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-## Install with the icon
+## Install
+
+myTerm ships as a single self-contained installer per platform. It carries the
+myTerm binary and its icon inside, so it needs no network once downloaded. It
+shows a small interactive screen (install, update, uninstall) or runs
+unattended with flags.
+
+> No release is published yet, so the download links below start working with
+> the first `v*` tag. Until then, build the installer yourself (see below).
+
+**Linux and macOS** (one line; checks the download's SHA-256 before running it):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/angeldelcorral/myTerm/main/install.sh | sh
+```
+
+**Windows:** download `myterm-installer-windows-x86_64.exe` from the
+[latest release](https://github.com/angeldelcorral/myTerm/releases/latest) and
+run it.
+
+What it installs, for the current user only (no admin rights):
+
+| System  | Result |
+| ------- | ------ |
+| Linux   | `~/.local/bin/myterm`, a launcher entry and the icon in every hicolor size |
+| macOS   | `~/Applications/myTerm.app` (with `Info.plist` and the `.icns` icon) |
+| Windows | `%LOCALAPPDATA%\Programs\myTerm` and a Start Menu shortcut with the icon |
+
+An existing file with different contents is never overwritten silently: it is
+kept next to the new one as `<name>.myterm-backup`.
+
+```text
+myterm-installer [OPTIONS]
+  -y, --yes          Do not ask for confirmation
+      --dry-run      Show what would happen without changing anything
+      --uninstall    Remove what the installer put on this machine
+      --prefix <DIR> Install somewhere else
+  -h, --help         Show the help
+  -V, --version      Show the installer version
+```
+
+Uninstall removes exactly the files listed on its confirmation screen and
+leaves `*.myterm-backup` files in place. On macOS the app is not signed or
+notarized, so Gatekeeper asks for confirmation the first time you open it.
+
+### Build the installer yourself
+
+The installer embeds the binary that exists when it is compiled, so build in
+this order. `packaging/build.sh` does it for you:
+
+```sh
+packaging/build.sh                    # myterm first, then the installer
+target/release/myterm-installer --dry-run
+```
+
+Do not run `cargo build -p myterm -p myterm-installer` in one command: Cargo
+may compile them in parallel and the installer would embed a stale binary.
+`packaging/ci/smoke.sh <installer> <myterm>` checks a built installer against
+a temporary prefix, and CI runs it on Linux, macOS and Windows.
 
 The icon lives in `assets/icon/` (`myterm.svg` is the master; run
 `assets/icon/generate.sh` to rebuild the PNG, `.ico` and `.icns` files).
-
-- **Linux:** `cargo build --release -p myterm`, then
-  `packaging/linux/install.sh`. It installs the binary, the launcher entry and
-  the icon under `~/.local` (set `PREFIX=/usr/local` and use `sudo` for a
-  system-wide install; `--uninstall` removes it). The desktop finds the icon
-  through the `myterm` application id.
-- **Windows:** the icon is embedded in `myterm.exe` at build time.
-- **macOS:** `assets/icon/myterm.icns` is ready for an app bundle; no bundle or
-  installer is produced yet.
+`packaging/linux/install.sh` is the older script-only installer for Linux.
 
 ## Configuration
 

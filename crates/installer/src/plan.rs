@@ -992,4 +992,92 @@ mod tests {
         assert!(std::fs::metadata(&s.path).unwrap().len() > 0);
         std::fs::remove_dir_all(&home).unwrap();
     }
+
+    // ---- symlinks: the installer must never write or delete through a link ----
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_symlink_keeps_the_link_as_backup_and_never_writes_through_it() {
+        let home = scratch();
+        let e = env(Os::Linux, &home);
+        let precious = home.join("precious.txt");
+        std::fs::write(&precious, b"do not touch").unwrap();
+        let bin = home.join(".local/bin/myterm");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&precious, &bin).unwrap();
+
+        let outcomes = apply(&plan_install(&e, &payload()), false).unwrap();
+        assert_eq!(
+            std::fs::read(&precious).unwrap(),
+            b"do not touch",
+            "target was written through the link"
+        );
+        assert!(!std::fs::symlink_metadata(&bin)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read(&bin).unwrap(), b"BINARY");
+        let backup = outcomes
+            .iter()
+            .find_map(|o| match o {
+                Outcome::Replaced { path, backup } if *path == bin => Some(backup.clone()),
+                _ => None,
+            })
+            .expect("replaced outcome");
+        assert!(std::fs::symlink_metadata(&backup)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_replaced_without_creating_its_target() {
+        let home = scratch();
+        let e = env(Os::Linux, &home);
+        let missing = home.join("nowhere/file");
+        let bin = home.join(".local/bin/myterm");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&missing, &bin).unwrap();
+
+        apply(&plan_install(&e, &payload()), false).unwrap();
+        assert!(!missing.exists() && !home.join("nowhere").exists());
+        assert_eq!(std::fs::read(&bin).unwrap(), b"BINARY");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_removes_a_symlink_but_never_its_target() {
+        let home = scratch();
+        let e = env(Os::Linux, &home);
+        let precious = home.join("precious.txt");
+        std::fs::write(&precious, b"do not touch").unwrap();
+        let bin = home.join(".local/bin/myterm");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&precious, &bin).unwrap();
+
+        remove(&plan_uninstall(&e), false).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&bin).is_err(),
+            "the link itself is removed"
+        );
+        assert_eq!(std::fs::read(&precious).unwrap(), b"do not touch");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_directory_where_a_file_belongs_is_an_error_not_a_deletion() {
+        let home = scratch();
+        let e = env(Os::Linux, &home);
+        let bin = home.join(".local/bin/myterm");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("keep.txt"), b"mine").unwrap();
+
+        assert!(apply(&plan_install(&e, &payload()), false).is_err());
+        assert!(remove(&plan_uninstall(&e), false).is_err());
+        assert_eq!(std::fs::read(bin.join("keep.txt")).unwrap(), b"mine");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 }

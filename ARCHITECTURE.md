@@ -18,6 +18,7 @@ This document explains how myTerm is put together and why.
 | Crate | Kind | Responsibility |
 |-------|------|----------------|
 | `myterm-core` | library | VT/ANSI parsing, screen grid, scrollback, PTY session, config |
+| `myterm-installer` | binary + library | install planner, embedded payload, text and TUI front ends |
 | `myterm` | binary | window, GPU surface, text rendering, input handling |
 
 `myterm-core` has no GUI or GPU dependency. It is the crate that gets unit

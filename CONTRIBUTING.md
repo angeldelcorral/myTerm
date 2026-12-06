@@ -11,6 +11,7 @@ review and the project healthy.
 
    ```sh
    cargo build --release -p myterm
+   packaging/build.sh   # only when working on the installer: myterm first, then the installer
    cargo test --workspace
    ```
 

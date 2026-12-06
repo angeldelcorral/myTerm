@@ -108,6 +108,18 @@ Planned, not yet implemented:
 - Alternate screen, mouse reporting and bracketed paste.
 - Text selection, copy/paste and scrollback navigation.
 - Tabs and split panes.
+- **Shell selection and onboarding.** Pick or switch the login shell (bash,
+  zsh, fish, PowerShell) from the UI or config, detect installed shells and
+  remember the choice per profile.
+- **zsh + oh-my-zsh on Linux and macOS.** Detect zsh, offer to make it myTerm's
+  shell, guide the oh-my-zsh install, and change the active theme from myTerm's
+  config. Themes are driven by per-profile environment variables (for example
+  `ZSH_THEME`), documented so `~/.zshrc` does not hardcode the value.
+- **Windows shell integrations.** oh-my-posh profiles for PowerShell; oh-my-zsh
+  only inside WSL or MSYS2, because oh-my-zsh is zsh-only and zsh does not run
+  natively on Windows. The same profile and theme configuration applies.
+- **Per-profile environment variables.** A config `env` map so shell
+  integrations and themes can be set without hand-editing dotfiles.
 - Font ligatures and font fallback chains.
 - Ligature-aware shaping tuning and HiDPI polish.
 - Windows and macOS release packaging.

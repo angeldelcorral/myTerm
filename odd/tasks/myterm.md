@@ -12,6 +12,7 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 - **S5 — Start the whole project.** "inicia todo el proyecto, no hay carpeta ni repositorio en github". Workspace scaffolding, core emulation, app frontend, docs and CI must exist from the start.
 - **S6 — No remote without permission.** Do not create or push a GitHub remote without explicit permission. Local git history only.
 - **S7 — Professional open-source quality.** README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, ARCHITECTURE, license, CI on 3 OSes, issue/PR templates, formatting and lint gates.
+- **S8 — Shell integration and themes (planned).** Let the user add or switch shells (zsh included) and manage oh-my-zsh (Linux/macOS) and oh-my-posh (Windows) themes from configuration, through per-profile environment variables such as `ZSH_THEME`. oh-my-zsh is zsh-only; on Windows it runs only inside WSL/MSYS2, so native Windows uses oh-my-posh.
 
 ## Tasks
 
@@ -23,6 +24,7 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 | T4 | S7 | inline | done | README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, ARCHITECTURE, CI (3 OS), issue/PR templates, `docs/config.example.toml` (+ parse test) |
 | T5 | S6 | done | `git init -b feat/bootstrap`; 3 commits (`d80c4c1`, `e4cd10a`, `9772831`); no remote |
 | T6 | S1,S7 | inline | partial | Release build OK (1m48s); binary starts and exits 1 on failure. GUI render blocked here: no Vulkan ICD installed (only loader; Mesa GL path incompatible with the native surface). Needs `sudo pacman -S vulkan-intel` (Intel Haswell iGPU) to verify on this machine. |
+| T7 | S8 | inline | done | README roadmap and S8 record shell/theme integration scope; implementation pending |
 
 ## Log
 
@@ -34,3 +36,4 @@ Branch: `feat/bootstrap` · Delivery: `ask-on-risk` · Test runner: `cargo test 
 - **L6 (tracking/commits):** local history on `feat/bootstrap` — `d80c4c1` docs+CI, `e4cd10a` core+app (one commit because splitting core from app would break `cargo build` at bisect; `default-members` only covers core), `9772831` feature plan. No remote created (S6). Working tree clean.
 - **L7 (verification):** 17 tests pass (added `shipped_example_config_parses` so `docs/config.example.toml` stays valid); fmt applied; clippy `-D warnings` clean; release binary built. GUI execution pending a desktop display session.
 - **L8 (defect + smoke test):** The binary exited 0 when startup failed; now `App.fatal` makes it exit 1, and the adapter error prints an actionable hint. Smoke test on the user's Omarchy/Hyprland host: `DISPLAY=:0` present, Intel Haswell iGPU + NVIDIA GK107, Mesa GL installed, but **no Vulkan ICD** (`/usr/share/vulkan` absent; only `vulkan-icd-loader`). wgpu 30 reports `gl not compatible with provided surface`, so no adapter. Fix: install `vulkan-intel`. GUI execution remains unverified on this host until then.
+- **L9 (requirement change, verbatim):** "agrega al bloque de roadmap la posibilidad de agregar o cambiaar a zsh e instalar oh-my-zsh y agregar dentro de la configuracion la posibilidad de manejar las caracteristicas de oh-my-zsh como cambiar de thema etc para lnux y mac y para windows oh-my-posh o si es compatible co nuestro terminal dejar oh-my-zsh". Recorded as S8/T7; roadmap updated. Technical note: oh-my-zsh is zsh-only, so on native Windows the equivalent is oh-my-posh (PowerShell), while oh-my-zsh works under WSL/MSYS2. Theme switching will use per-profile env vars (e.g. `ZSH_THEME`) instead of rewriting `~/.zshrc`.

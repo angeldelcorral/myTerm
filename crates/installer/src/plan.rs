@@ -94,6 +94,10 @@ enum Kind {
 /// Sizes installed on Linux, as hicolor directories.
 const PNG_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 
+/// The same sizes, for tests in other modules.
+#[cfg(test)]
+pub const PNG_SIZES_FOR_TESTS: [u32; 8] = PNG_SIZES;
+
 fn layout(env: &Env) -> (Vec<(PathBuf, Kind)>, Vec<PathBuf>) {
     match env.os {
         Os::Linux => {

@@ -1,0 +1,133 @@
+//! Pseudo-terminal sessions built on `portable-pty` (Unix PTY + Windows ConPTY).
+
+use std::io::{Read, Write};
+
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use thiserror::Error;
+
+/// The child's output stream, decoupled from the session so it can be read on
+/// a dedicated thread.
+pub type PtyReader = Box<dyn Read + Send>;
+
+/// Errors that can occur while setting up or driving a PTY session.
+#[derive(Debug, Error)]
+pub enum PtyError {
+    #[error("failed to open pty: {0}")]
+    Open(String),
+    #[error("failed to spawn command: {0}")]
+    Spawn(String),
+    #[error("failed to obtain pty reader: {0}")]
+    Reader(String),
+    #[error("failed to obtain pty writer: {0}")]
+    Writer(String),
+    #[error("pty resize failed: {0}")]
+    Resize(String),
+    #[error("failed to signal child: {0}")]
+    Signal(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// An interactive PTY session running a child process.
+pub struct PtySession {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    cols: u16,
+    rows: u16,
+}
+
+impl PtySession {
+    /// Spawn `shell` with `args` inside a fresh PTY of the given size.
+    ///
+    /// Returns the session (for writing and resizing) plus a reader that can be
+    /// moved to a background thread to stream the child's output.
+    pub fn spawn(
+        shell: &str,
+        args: &[String],
+        cols: u16,
+        rows: u16,
+    ) -> Result<(Self, PtyReader), PtyError> {
+        let system = native_pty_system();
+        let pair = system
+            .openpty(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|err| PtyError::Open(err.to_string()))?;
+
+        let mut command = CommandBuilder::new(shell);
+        for arg in args {
+            command.arg(arg);
+        }
+
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|err| PtyError::Spawn(err.to_string()))?;
+        drop(pair.slave);
+
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|err| PtyError::Reader(err.to_string()))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|err| PtyError::Writer(err.to_string()))?;
+
+        Ok((
+            Self {
+                master: pair.master,
+                writer,
+                child,
+                cols,
+                rows,
+            },
+            reader,
+        ))
+    }
+
+    /// Write input to the child.
+    pub fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        self.writer.write_all(data)?;
+        self.writer.flush()
+    }
+
+    /// Resize the PTY, notifying the child via SIGWINCH (Unix) or ConPTY (Windows).
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), PtyError> {
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|err| PtyError::Resize(err.to_string()))?;
+        self.cols = cols;
+        self.rows = rows;
+        Ok(())
+    }
+
+    pub fn cols(&self) -> u16 {
+        self.cols
+    }
+
+    pub fn rows(&self) -> u16 {
+        self.rows
+    }
+
+    /// Non-blocking check for child exit.
+    pub fn try_wait(&mut self) -> Option<portable_pty::ExitStatus> {
+        self.child.try_wait().ok().flatten()
+    }
+
+    /// Terminate the child process.
+    pub fn kill(&mut self) -> Result<(), PtyError> {
+        self.child
+            .kill()
+            .map_err(|err| PtyError::Signal(err.to_string()))
+    }
+}

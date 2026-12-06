@@ -1,0 +1,445 @@
+//! A VT/ANSI escape-sequence parser that drives a [`Grid`].
+
+use crate::cell::{Attrs, Color};
+use crate::grid::Grid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Ground,
+    Escape,
+    Charset,
+    Csi,
+    Osc,
+    OscEscape,
+    Utf8,
+}
+
+/// Incremental VT parser. Feed it the bytes read from a PTY.
+#[derive(Debug)]
+pub struct VtParser {
+    grid: Grid,
+    state: State,
+    private: char,
+    params: Vec<u32>,
+    cur: u32,
+    cur_active: bool,
+    utf8_buf: [u8; 4],
+    utf8_have: usize,
+    utf8_len: usize,
+    osc: Vec<u8>,
+    /// Number of BEL characters seen (useful for notifications).
+    pub bell_count: u64,
+}
+
+impl VtParser {
+    /// Create a parser over a freshly allocated grid.
+    pub fn new(cols: usize, rows: usize, scrollback: usize) -> Self {
+        Self {
+            grid: Grid::new(cols, rows, scrollback),
+            state: State::Ground,
+            private: '\0',
+            params: Vec::new(),
+            cur: 0,
+            cur_active: false,
+            utf8_buf: [0; 4],
+            utf8_have: 0,
+            utf8_len: 0,
+            osc: Vec::new(),
+            bell_count: 0,
+        }
+    }
+
+    pub fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
+    pub fn grid_mut(&mut self) -> &mut Grid {
+        &mut self.grid
+    }
+
+    /// Feed a chunk of bytes. Sequences may span chunk boundaries.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.byte(byte);
+        }
+    }
+
+    fn byte(&mut self, byte: u8) {
+        match self.state {
+            State::Ground => self.ground(byte),
+            State::Escape => self.escape(byte),
+            State::Charset => self.state = State::Ground,
+            State::Csi => self.csi(byte),
+            State::Osc => self.osc(byte),
+            State::OscEscape => self.osc_escape(byte),
+            State::Utf8 => self.utf8(byte),
+        }
+    }
+
+    fn ground(&mut self, byte: u8) {
+        match byte {
+            0x1b => self.state = State::Escape,
+            0x07 => self.bell_count += 1,
+            0x08 => self.grid.backspace(),
+            0x09 => self.grid.tab(),
+            0x0a..=0x0c => self.grid.line_feed(),
+            0x0d => self.grid.carriage_return(),
+            0x00..=0x1f | 0x7f => {}
+            0x20..=0x7e => self.grid.put_char(byte as char),
+            _ => self.start_utf8(byte),
+        }
+    }
+
+    fn start_utf8(&mut self, byte: u8) {
+        let len = match byte {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 0,
+        };
+        if len == 0 {
+            return;
+        }
+        self.utf8_buf[0] = byte;
+        self.utf8_have = 1;
+        self.utf8_len = len;
+        self.state = State::Utf8;
+    }
+
+    fn utf8(&mut self, byte: u8) {
+        if self.utf8_have < 4 {
+            self.utf8_buf[self.utf8_have] = byte;
+            self.utf8_have += 1;
+        }
+        if self.utf8_have >= self.utf8_len {
+            if let Ok(text) = std::str::from_utf8(&self.utf8_buf[..self.utf8_have]) {
+                for ch in text.chars() {
+                    self.grid.put_char(ch);
+                }
+            }
+            self.state = State::Ground;
+        }
+    }
+
+    fn escape(&mut self, byte: u8) {
+        match byte {
+            b'[' => {
+                self.state = State::Csi;
+                self.params.clear();
+                self.private = '\0';
+                self.cur = 0;
+                self.cur_active = false;
+            }
+            b']' | b'P' => {
+                // OSC and DCS are captured/discarded until BEL or ST.
+                self.state = State::Osc;
+                self.osc.clear();
+            }
+            b'7' => {
+                self.grid.save_cursor();
+                self.state = State::Ground;
+            }
+            b'8' => {
+                self.grid.restore_cursor();
+                self.state = State::Ground;
+            }
+            b'D' => {
+                self.grid.line_feed();
+                self.state = State::Ground;
+            }
+            b'E' => {
+                self.grid.newline();
+                self.state = State::Ground;
+            }
+            b'M' => {
+                self.grid.reverse_index();
+                self.state = State::Ground;
+            }
+            b'c' => {
+                self.grid.reset();
+                self.state = State::Ground;
+            }
+            b'(' | b')' | b'*' | b'+' | b'-' | b'/' | b'#' => self.state = State::Charset,
+            _ => self.state = State::Ground,
+        }
+    }
+
+    fn csi(&mut self, byte: u8) {
+        match byte {
+            b'0'..=b'9' => {
+                self.cur = self
+                    .cur
+                    .saturating_mul(10)
+                    .saturating_add((byte - b'0') as u32);
+                self.cur_active = true;
+            }
+            b';' | b':' => {
+                self.params.push(self.cur);
+                self.cur = 0;
+                self.cur_active = false;
+            }
+            b'?' | b'>' | b'<' | b'=' => {
+                if self.params.is_empty() && !self.cur_active {
+                    self.private = byte as char;
+                }
+            }
+            0x20..=0x2f => {}
+            0x40..=0x7e => {
+                if self.cur_active {
+                    self.params.push(self.cur);
+                }
+                self.dispatch_csi(byte as char);
+                self.state = State::Ground;
+            }
+            _ => self.state = State::Ground,
+        }
+    }
+
+    fn dispatch_csi(&mut self, final_byte: char) {
+        let params = std::mem::take(&mut self.params);
+        let count = |i: usize| -> usize {
+            let value = params.get(i).copied().unwrap_or(0);
+            if value == 0 {
+                1
+            } else {
+                value as usize
+            }
+        };
+        match final_byte {
+            'm' => self.apply_sgr(&params),
+            'H' | 'f' => self.grid.set_cursor(count(0), count(1)),
+            'A' => self.grid.move_up(count(0)),
+            'B' => self.grid.move_down(count(0)),
+            'C' => self.grid.move_right(count(0)),
+            'D' => self.grid.move_left(count(0)),
+            'E' => {
+                self.grid.move_down(count(0));
+                self.grid.carriage_return();
+            }
+            'F' => {
+                self.grid.move_up(count(0));
+                self.grid.carriage_return();
+            }
+            'G' => self.grid.set_cursor_col(count(0)),
+            'd' => self.grid.set_cursor_row(count(0)),
+            'J' => self
+                .grid
+                .erase_in_display(params.first().copied().unwrap_or(0) as u8),
+            'K' => self
+                .grid
+                .erase_in_line(params.first().copied().unwrap_or(0) as u8),
+            'L' => self.grid.insert_lines(count(0)),
+            'M' => self.grid.delete_lines(count(0)),
+            'P' => self.grid.delete_chars(count(0)),
+            '@' => self.grid.insert_chars(count(0)),
+            'X' => self.grid.erase_chars(count(0)),
+            'S' => self.grid.scroll_up(count(0)),
+            'T' => self.grid.scroll_down(count(0)),
+            // Modes, device reports, scroll regions and tab stops are TODO.
+            'h' | 'l' | 'n' | 'c' | 'r' | 'g' => {}
+            _ => {}
+        }
+    }
+
+    fn apply_sgr(&mut self, params: &[u32]) {
+        if params.is_empty() {
+            self.grid.attrs = Attrs::default();
+            return;
+        }
+        let mut attrs = self.grid.attrs;
+        let mut i = 0;
+        while i < params.len() {
+            let value = params[i];
+            match value {
+                0 => attrs = Attrs::default(),
+                1 => attrs.bold = true,
+                2 => attrs.dim = true,
+                3 => attrs.italic = true,
+                4 => attrs.underline = true,
+                5 | 6 => attrs.blink = true,
+                7 => attrs.reverse = true,
+                8 => attrs.hidden = true,
+                9 => attrs.strikethrough = true,
+                22 => {
+                    attrs.bold = false;
+                    attrs.dim = false;
+                }
+                23 => attrs.italic = false,
+                24 => attrs.underline = false,
+                25 => attrs.blink = false,
+                27 => attrs.reverse = false,
+                28 => attrs.hidden = false,
+                29 => attrs.strikethrough = false,
+                30..=37 => attrs.fg = Color::Indexed((value - 30) as u8),
+                39 => attrs.fg = Color::Default,
+                40..=47 => attrs.bg = Color::Indexed((value - 40) as u8),
+                49 => attrs.bg = Color::Default,
+                90..=97 => attrs.fg = Color::Indexed((value - 90 + 8) as u8),
+                100..=107 => attrs.bg = Color::Indexed((value - 100 + 8) as u8),
+                38 => {
+                    if let Some((color, next)) = parse_extended_color(params, i) {
+                        attrs.fg = color;
+                        i = next;
+                    }
+                }
+                48 => {
+                    if let Some((color, next)) = parse_extended_color(params, i) {
+                        attrs.bg = color;
+                        i = next;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        self.grid.attrs = attrs;
+    }
+
+    fn osc(&mut self, byte: u8) {
+        match byte {
+            0x07 => {
+                self.finish_osc();
+                self.state = State::Ground;
+            }
+            0x1b => self.state = State::OscEscape,
+            _ => {
+                if self.osc.len() < 4096 {
+                    self.osc.push(byte);
+                }
+            }
+        }
+    }
+
+    fn osc_escape(&mut self, byte: u8) {
+        if byte == b'\\' {
+            self.finish_osc();
+            self.state = State::Ground;
+        } else {
+            if self.osc.len() < 4096 {
+                self.osc.push(byte);
+            }
+            self.state = State::Osc;
+        }
+    }
+
+    fn finish_osc(&mut self) {
+        // Titles and other OSC payloads are not surfaced yet.
+        self.osc.clear();
+    }
+}
+
+fn parse_extended_color(params: &[u32], i: usize) -> Option<(Color, usize)> {
+    match params.get(i + 1).copied()? {
+        5 => {
+            let index = params.get(i + 2).copied()? as u8;
+            Some((Color::Indexed(index), i + 2))
+        }
+        2 => {
+            let r = params.get(i + 2).copied()? as u8;
+            let g = params.get(i + 3).copied()? as u8;
+            let b = params.get(i + 4).copied()? as u8;
+            Some((Color::Rgb(r, g, b), i + 4))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cell::Color;
+
+    fn parser() -> VtParser {
+        VtParser::new(10, 4, 100)
+    }
+
+    #[test]
+    fn prints_ascii() {
+        let mut p = parser();
+        p.feed(b"hello");
+        assert_eq!(p.grid().cell(0, 0).ch, 'h');
+        assert_eq!(p.grid().cell(0, 4).ch, 'o');
+        assert_eq!(p.grid().cursor(), (0, 5));
+    }
+
+    #[test]
+    fn crlf_moves_to_next_line() {
+        let mut p = parser();
+        p.feed(b"ab\r\ncd");
+        assert_eq!(p.grid().cell(0, 0).ch, 'a');
+        assert_eq!(p.grid().cell(1, 0).ch, 'c');
+    }
+
+    #[test]
+    fn wraps_at_width() {
+        let mut p = VtParser::new(3, 3, 10);
+        p.feed(b"abcd");
+        assert_eq!(p.grid().cell(0, 0).ch, 'a');
+        assert_eq!(p.grid().cell(1, 0).ch, 'd');
+    }
+
+    #[test]
+    fn sgr_basic_colors() {
+        let mut p = parser();
+        p.feed(b"\x1b[31mR\x1b[0mN");
+        assert_eq!(p.grid().cell(0, 0).attrs.fg, Color::Indexed(1));
+        assert_eq!(p.grid().cell(0, 1).attrs.fg, Color::Default);
+    }
+
+    #[test]
+    fn sgr_truecolor() {
+        let mut p = parser();
+        p.feed(b"\x1b[38;2;10;20;30mX");
+        assert_eq!(p.grid().cell(0, 0).attrs.fg, Color::Rgb(10, 20, 30));
+    }
+
+    #[test]
+    fn cursor_position() {
+        let mut p = parser();
+        p.feed(b"\x1b[2;3HX");
+        assert_eq!(p.grid().cell(1, 2).ch, 'X');
+    }
+
+    #[test]
+    fn erase_line_to_end() {
+        let mut p = parser();
+        p.feed(b"abcdef\x1b[3G\x1b[K");
+        assert_eq!(p.grid().cell(0, 1).ch, 'b');
+        assert_eq!(p.grid().cell(0, 2).ch, ' ');
+        assert_eq!(p.grid().cell(0, 5).ch, ' ');
+    }
+
+    #[test]
+    fn scrolls_into_scrollback() {
+        let mut p = VtParser::new(5, 2, 10);
+        p.feed(b"1\r\n2\r\n3");
+        assert_eq!(p.grid().scrollback_len(), 1);
+        assert_eq!(p.grid().cell(0, 0).ch, '2');
+        assert_eq!(p.grid().cell(1, 0).ch, '3');
+    }
+
+    #[test]
+    fn utf8_multibyte() {
+        let mut p = parser();
+        p.feed("ñ".as_bytes());
+        assert_eq!(p.grid().cell(0, 0).ch, 'ñ');
+        assert_eq!(p.grid().cursor().1, 1);
+    }
+
+    #[test]
+    fn tab_advances_to_stop() {
+        let mut p = VtParser::new(20, 2, 10);
+        p.feed(b"a\tb");
+        assert_eq!(p.grid().cell(0, 0).ch, 'a');
+        assert_eq!(p.grid().cell(0, 8).ch, 'b');
+    }
+
+    #[test]
+    fn sequence_split_across_chunks() {
+        let mut p = parser();
+        p.feed(b"\x1b[3");
+        p.feed(b"1mZ");
+        assert_eq!(p.grid().cell(0, 0).ch, 'Z');
+        assert_eq!(p.grid().cell(0, 0).attrs.fg, Color::Indexed(1));
+    }
+}

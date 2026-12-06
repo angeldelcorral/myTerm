@@ -1,0 +1,396 @@
+//! The screen grid: character cells, cursor movement and scrollback.
+
+use std::collections::VecDeque;
+
+use crate::cell::{Attrs, Cell};
+
+/// A terminal screen grid with a bounded scrollback buffer.
+#[derive(Debug, Clone)]
+pub struct Grid {
+    cols: usize,
+    rows: usize,
+    scrollback_capacity: usize,
+    scrollback: VecDeque<Vec<Cell>>,
+    screen: Vec<Vec<Cell>>,
+    cursor_row: usize,
+    cursor_col: usize,
+    /// Current SGR attributes applied to printed characters.
+    pub attrs: Attrs,
+    saved_cursor: (usize, usize, Attrs),
+}
+
+impl Grid {
+    /// Create a new grid. `cols` and `rows` are clamped to at least 1.
+    pub fn new(cols: usize, rows: usize, scrollback: usize) -> Self {
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+        let screen = (0..rows).map(|_| vec![Cell::default(); cols]).collect();
+        Self {
+            cols,
+            rows,
+            scrollback_capacity: scrollback,
+            scrollback: VecDeque::new(),
+            screen,
+            cursor_row: 0,
+            cursor_col: 0,
+            attrs: Attrs::default(),
+            saved_cursor: (0, 0, Attrs::default()),
+        }
+    }
+
+    fn blank_line_with(&self, cols: usize) -> Vec<Cell> {
+        vec![Cell::default(); cols]
+    }
+
+    fn blank_line(&self) -> Vec<Cell> {
+        self.blank_line_with(self.cols)
+    }
+
+    pub fn cols(&self) -> usize {
+        self.cols
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// Cursor position as (row, col), clamped to the visible screen.
+    pub fn cursor(&self) -> (usize, usize) {
+        (
+            self.cursor_row,
+            self.cursor_col.min(self.cols.saturating_sub(1)),
+        )
+    }
+
+    pub fn cursor_row(&self) -> usize {
+        self.cursor_row
+    }
+
+    pub fn cursor_col(&self) -> usize {
+        self.cursor_col
+    }
+
+    /// The visible screen lines, top to bottom.
+    pub fn screen(&self) -> &[Vec<Cell>] {
+        &self.screen
+    }
+
+    /// A cell on the visible screen. Returns a blank cell when out of bounds.
+    pub fn cell(&self, row: usize, col: usize) -> Cell {
+        self.screen
+            .get(row)
+            .and_then(|line| line.get(col))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn scrollback_len(&self) -> usize {
+        self.scrollback.len()
+    }
+
+    pub fn scrollback(&self) -> &VecDeque<Vec<Cell>> {
+        &self.scrollback
+    }
+
+    // ---- printing ----
+
+    /// Print a character at the cursor, wrapping to the next line if needed.
+    pub fn put_char(&mut self, ch: char) {
+        if self.cursor_col >= self.cols {
+            self.newline();
+        }
+        if self.cursor_row >= self.rows {
+            self.cursor_row = self.rows - 1;
+        }
+        self.screen[self.cursor_row][self.cursor_col] = Cell::new(ch, self.attrs);
+        self.cursor_col += 1;
+    }
+
+    // ---- cursor / line movement ----
+
+    pub fn carriage_return(&mut self) {
+        self.cursor_col = 0;
+    }
+
+    /// Move down one line, scrolling if at the bottom. Keeps the column.
+    pub fn line_feed(&mut self) {
+        if self.cursor_row + 1 >= self.rows {
+            self.scroll_up(1);
+            self.cursor_row = self.rows - 1;
+        } else {
+            self.cursor_row += 1;
+        }
+    }
+
+    /// Carriage return plus line feed (used for wrapping).
+    pub fn newline(&mut self) {
+        self.cursor_col = 0;
+        self.line_feed();
+    }
+
+    pub fn reverse_index(&mut self) {
+        if self.cursor_row == 0 {
+            self.scroll_down(1);
+        } else {
+            self.cursor_row -= 1;
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        self.cursor_col = self.cursor_col.saturating_sub(1);
+    }
+
+    pub fn tab(&mut self) {
+        let next = ((self.cursor_col / 8) + 1) * 8;
+        self.cursor_col = next.min(self.cols.saturating_sub(1));
+    }
+
+    pub fn move_up(&mut self, n: usize) {
+        self.cursor_row = self.cursor_row.saturating_sub(n);
+    }
+
+    pub fn move_down(&mut self, n: usize) {
+        self.cursor_row = (self.cursor_row + n).min(self.rows - 1);
+    }
+
+    pub fn move_left(&mut self, n: usize) {
+        self.cursor_col = self.cursor_col.saturating_sub(n);
+    }
+
+    pub fn move_right(&mut self, n: usize) {
+        self.cursor_col = (self.cursor_col + n).min(self.cols.saturating_sub(1));
+    }
+
+    /// Set cursor from 1-based row/column coordinates.
+    pub fn set_cursor(&mut self, row1: usize, col1: usize) {
+        self.cursor_row = row1.saturating_sub(1).min(self.rows - 1);
+        self.cursor_col = col1.saturating_sub(1).min(self.cols - 1);
+    }
+
+    pub fn set_cursor_row(&mut self, row1: usize) {
+        self.cursor_row = row1.saturating_sub(1).min(self.rows - 1);
+    }
+
+    pub fn set_cursor_col(&mut self, col1: usize) {
+        self.cursor_col = col1.saturating_sub(1).min(self.cols - 1);
+    }
+
+    pub fn save_cursor(&mut self) {
+        self.saved_cursor = (self.cursor_row, self.cursor_col, self.attrs);
+    }
+
+    pub fn restore_cursor(&mut self) {
+        let (row, col, attrs) = self.saved_cursor;
+        self.cursor_row = row.min(self.rows - 1);
+        self.cursor_col = col.min(self.cols.saturating_sub(1));
+        self.attrs = attrs;
+    }
+
+    // ---- scrolling ----
+
+    pub fn scroll_up(&mut self, n: usize) {
+        let n = n.max(1).min(self.rows);
+        for _ in 0..n {
+            let line = self.screen.remove(0);
+            if self.scrollback_capacity > 0 {
+                self.scrollback.push_back(line);
+                while self.scrollback.len() > self.scrollback_capacity {
+                    self.scrollback.pop_front();
+                }
+            }
+            self.screen.push(self.blank_line());
+        }
+    }
+
+    pub fn scroll_down(&mut self, n: usize) {
+        let n = n.max(1).min(self.rows);
+        for _ in 0..n {
+            self.screen.pop();
+            self.screen.insert(0, self.blank_line());
+        }
+    }
+
+    // ---- erasing ----
+
+    pub fn erase_in_display(&mut self, mode: u8) {
+        match mode {
+            0 => {
+                for col in self.cursor_col..self.cols {
+                    self.screen[self.cursor_row][col] = Cell::default();
+                }
+                for row in (self.cursor_row + 1)..self.rows {
+                    self.screen[row] = self.blank_line();
+                }
+            }
+            1 => {
+                for col in 0..=self.cursor_col.min(self.cols - 1) {
+                    self.screen[self.cursor_row][col] = Cell::default();
+                }
+                for row in 0..self.cursor_row {
+                    self.screen[row] = self.blank_line();
+                }
+            }
+            2 => {
+                for row in 0..self.rows {
+                    self.screen[row] = self.blank_line();
+                }
+            }
+            3 => {
+                self.scrollback.clear();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn erase_in_line(&mut self, mode: u8) {
+        match mode {
+            0 => {
+                for col in self.cursor_col..self.cols {
+                    self.screen[self.cursor_row][col] = Cell::default();
+                }
+            }
+            1 => {
+                for col in 0..=self.cursor_col.min(self.cols - 1) {
+                    self.screen[self.cursor_row][col] = Cell::default();
+                }
+            }
+            2 => {
+                self.screen[self.cursor_row] = self.blank_line();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn erase_chars(&mut self, n: usize) {
+        let end = (self.cursor_col + n).min(self.cols);
+        for col in self.cursor_col..end {
+            self.screen[self.cursor_row][col] = Cell::default();
+        }
+    }
+
+    // ---- inserting / deleting ----
+
+    pub fn insert_chars(&mut self, n: usize) {
+        let row = self.cursor_row;
+        let col = self.cursor_col;
+        if col >= self.cols {
+            return;
+        }
+        for _ in 0..n {
+            self.screen[row].insert(col, Cell::default());
+        }
+        self.screen[row].truncate(self.cols);
+    }
+
+    pub fn delete_chars(&mut self, n: usize) {
+        let row = self.cursor_row;
+        let col = self.cursor_col;
+        if col >= self.cols {
+            return;
+        }
+        let end = (col + n).min(self.cols);
+        self.screen[row].drain(col..end);
+        while self.screen[row].len() < self.cols {
+            self.screen[row].push(Cell::default());
+        }
+    }
+
+    pub fn insert_lines(&mut self, n: usize) {
+        let n = n.clamp(1, self.rows - self.cursor_row);
+        for _ in 0..n {
+            self.screen.insert(self.cursor_row, self.blank_line());
+        }
+        self.screen.truncate(self.rows);
+    }
+
+    pub fn delete_lines(&mut self, n: usize) {
+        let n = n.clamp(1, self.rows - self.cursor_row);
+        for _ in 0..n {
+            if self.cursor_row < self.screen.len() {
+                self.screen.remove(self.cursor_row);
+                self.screen.push(self.blank_line());
+            }
+        }
+    }
+
+    // ---- reset / resize ----
+
+    pub fn reset(&mut self) {
+        self.screen = (0..self.rows)
+            .map(|_| self.blank_line_with(self.cols))
+            .collect();
+        self.scrollback.clear();
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+        self.attrs = Attrs::default();
+        self.saved_cursor = (0, 0, Attrs::default());
+    }
+
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+
+        for line in self.screen.iter_mut() {
+            line.resize(cols, Cell::default());
+        }
+
+        while self.screen.len() > rows {
+            let line = self.screen.remove(0);
+            if self.scrollback_capacity > 0 {
+                self.scrollback.push_back(line);
+                while self.scrollback.len() > self.scrollback_capacity {
+                    self.scrollback.pop_front();
+                }
+            }
+        }
+        while self.screen.len() < rows {
+            self.screen.push(self.blank_line_with(cols));
+        }
+
+        self.cols = cols;
+        self.rows = rows;
+        self.cursor_row = self.cursor_row.min(rows - 1);
+        self.cursor_col = self.cursor_col.min(cols - 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prints_and_wraps() {
+        let mut g = Grid::new(3, 2, 10);
+        for ch in "abcd".chars() {
+            g.put_char(ch);
+        }
+        assert_eq!(g.cell(0, 0).ch, 'a');
+        assert_eq!(g.cell(1, 0).ch, 'd');
+    }
+
+    #[test]
+    fn scroll_up_fills_scrollback() {
+        let mut g = Grid::new(4, 2, 10);
+        g.put_char('1');
+        g.newline();
+        g.put_char('2');
+        g.newline();
+        g.put_char('3');
+        assert_eq!(g.scrollback_len(), 1);
+        assert_eq!(g.cell(0, 0).ch, '2');
+        assert_eq!(g.cell(1, 0).ch, '3');
+    }
+
+    #[test]
+    fn erase_line_partial() {
+        let mut g = Grid::new(5, 1, 0);
+        for ch in "abcde".chars() {
+            g.put_char(ch);
+        }
+        g.set_cursor_col(3);
+        g.erase_in_line(0);
+        assert_eq!(g.cell(0, 1).ch, 'b');
+        assert_eq!(g.cell(0, 2).ch, ' ');
+        assert_eq!(g.cell(0, 4).ch, ' ');
+    }
+}

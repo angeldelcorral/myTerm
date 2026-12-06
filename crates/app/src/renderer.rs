@@ -1,0 +1,395 @@
+//! GPU text renderer: a winit window drawn with wgpu and glyphon.
+//!
+//! The renderer is deliberately kept separate from terminal emulation: it only
+//! receives a [`Grid`] snapshot and paints it. Swapping the renderer (or adding
+//! tabs/splits) does not touch the VT core.
+
+use std::sync::Arc;
+
+use glyphon::{
+    Attrs, Buffer, Cache, Color as GpuColor, Family, FontSystem, Metrics, Resolution, Shaping,
+    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
+};
+use myterm_core::config::ThemeConfig;
+use myterm_core::{Attrs as CellAttrs, Color as CellColor, Grid};
+use wgpu::{
+    CommandEncoderDescriptor, CurrentSurfaceTexture, DeviceDescriptor, Instance, LoadOp,
+    MultisampleState, Operations, PresentMode, RenderPassColorAttachment, RenderPassDescriptor,
+    RequestAdapterOptions, StoreOp, Surface, SurfaceConfiguration, TextureViewDescriptor,
+};
+use winit::dpi::PhysicalSize;
+use winit::window::Window;
+
+type Rgb = (u8, u8, u8);
+
+/// Resolved theme colors used by the renderer.
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    pub foreground: Rgb,
+    pub background: Rgb,
+    pub cursor: Rgb,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            foreground: (0xd8, 0xde, 0xe9),
+            background: (0x1e, 0x1e, 0x2e),
+            cursor: (0xf5, 0xe0, 0xdc),
+        }
+    }
+}
+
+impl Theme {
+    /// Build a theme from the user's configuration, falling back to defaults
+    /// for any value that is not a valid `#rrggbb` color.
+    pub fn from_config(config: &ThemeConfig) -> Self {
+        let default = Theme::default();
+        Self {
+            foreground: parse_hex(&config.foreground).unwrap_or(default.foreground),
+            background: parse_hex(&config.background).unwrap_or(default.background),
+            cursor: parse_hex(&config.cursor).unwrap_or(default.cursor),
+        }
+    }
+}
+
+fn parse_hex(value: &str) -> Option<Rgb> {
+    let hex = value.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+const ANSI: [Rgb; 16] = [
+    (0x00, 0x00, 0x00),
+    (0xcc, 0x00, 0x00),
+    (0x4e, 0x9a, 0x06),
+    (0xc4, 0xa0, 0x00),
+    (0x34, 0x65, 0xa4),
+    (0x75, 0x50, 0x7b),
+    (0x06, 0x98, 0x9a),
+    (0xd3, 0xd7, 0xcf),
+    (0x55, 0x57, 0x53),
+    (0xef, 0x29, 0x29),
+    (0x8a, 0xe2, 0x34),
+    (0xfc, 0xe9, 0x4f),
+    (0x72, 0x9f, 0xcf),
+    (0xad, 0x7f, 0xa8),
+    (0x34, 0xe2, 0xe2),
+    (0xee, 0xee, 0xec),
+];
+
+fn xterm_256(index: u8) -> Rgb {
+    if (index as usize) < ANSI.len() {
+        return ANSI[index as usize];
+    }
+    if index < 232 {
+        let i = index - 16;
+        let scale = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+        return (scale(i / 36), scale((i / 6) % 6), scale(i % 6));
+    }
+    let v = 8 + (index - 232) * 10;
+    (v, v, v)
+}
+
+/// Owns the wgpu surface, device and glyphon text pipeline for one window.
+pub struct Renderer {
+    surface: Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: SurfaceConfiguration,
+    size: PhysicalSize<u32>,
+    font_system: FontSystem,
+    swash_cache: SwashCache,
+    atlas: TextAtlas,
+    viewport: Viewport,
+    text_renderer: TextRenderer,
+    metrics: Metrics,
+    cell_width: f32,
+    cell_height: f32,
+    theme: Theme,
+}
+
+impl Renderer {
+    /// Create a renderer for `window`. `font_size` is in logical pixels.
+    pub fn new(window: Arc<Window>, font_size: f32, theme: Theme) -> Result<Self, String> {
+        let instance = Instance::default();
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|err| format!("failed to create surface: {err}"))?;
+
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|err| format!("no compatible GPU adapter found: {err}"))?;
+
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))
+                .map_err(|err| format!("failed to request device: {err}"))?;
+
+        let size = window.inner_size();
+        let width = size.width.max(1);
+        let height = size.height.max(1);
+        let mut config = surface
+            .get_default_config(&adapter, width, height)
+            .ok_or_else(|| "surface is not supported by the selected adapter".to_string())?;
+        config.present_mode = PresentMode::Fifo;
+        surface.configure(&device, &config);
+
+        let mut font_system = FontSystem::new();
+        let scale = window.scale_factor() as f32;
+        let metrics = Metrics::new(
+            (font_size * scale).max(1.0),
+            (font_size * scale * 1.3).max(1.0),
+        );
+        let cell_width = measure_cell_width(&mut font_system, metrics);
+
+        let cache = Cache::new(&device);
+        let mut atlas = TextAtlas::new(&device, &queue, &cache, config.format);
+        let viewport = Viewport::new(&device, &cache);
+        let text_renderer =
+            TextRenderer::new(&mut atlas, &device, MultisampleState::default(), None);
+
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            config,
+            size,
+            font_system,
+            swash_cache: SwashCache::new(),
+            atlas,
+            viewport,
+            text_renderer,
+            metrics,
+            cell_width,
+            cell_height: metrics.line_height,
+            theme,
+        })
+    }
+
+    /// Cell size in physical pixels as `(width, height)`.
+    pub fn cell_size(&self) -> (f32, f32) {
+        (self.cell_width, self.cell_height)
+    }
+
+    /// Reconfigure the surface after a resize.
+    pub fn resize(&mut self, size: PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        self.size = size;
+        self.config.width = size.width;
+        self.config.height = size.height;
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    /// Recreate the swap chain after a lost or outdated surface.
+    pub fn reconfigure(&mut self) {
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    /// Paint one frame of `grid` and the block cursor at `cursor` (row, col).
+    pub fn render(&mut self, grid: &Grid, cursor: (usize, usize)) {
+        let frame = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(frame) => frame,
+            CurrentSurfaceTexture::Suboptimal(frame) => {
+                self.reconfigure();
+                frame
+            }
+            CurrentSurfaceTexture::Outdated => {
+                self.reconfigure();
+                return;
+            }
+            CurrentSurfaceTexture::Timeout
+            | CurrentSurfaceTexture::Occluded
+            | CurrentSurfaceTexture::Lost
+            | CurrentSurfaceTexture::Validation => return,
+        };
+
+        let view = frame.texture.create_view(&TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("myterm encoder"),
+            });
+
+        let width = self.config.width as f32;
+        let bounds = TextBounds {
+            left: 0,
+            top: 0,
+            right: self.config.width as i32,
+            bottom: self.config.height as i32,
+        };
+        let default_color = to_gpu_color(self.theme.foreground);
+
+        let mut buffers: Vec<Buffer> = Vec::new();
+        let mut placements: Vec<(usize, f32, f32)> = Vec::new();
+        let cell_width = self.cell_width;
+        let line_height = self.cell_height;
+
+        for row in 0..grid.rows() {
+            let cells = &grid.screen()[row];
+            let mut col = 0usize;
+            while col < cells.len() {
+                let start = col;
+                let color = self.cell_color(cells[col].attrs);
+                let mut text = String::new();
+                while col < cells.len() && self.cell_color(cells[col].attrs) == color {
+                    let cell = cells[col];
+                    text.push(if cell.attrs.hidden { ' ' } else { cell.ch });
+                    col += 1;
+                }
+
+                // Skip runs that are visually empty in the default color.
+                if color == default_color && text.chars().all(|ch| ch == ' ') {
+                    continue;
+                }
+
+                let left = start as f32 * cell_width;
+                let top = row as f32 * line_height;
+                let run_width = (width - left).max(1.0);
+
+                let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
+                buffer.set_size(Some(run_width), Some(line_height));
+                let attrs = Attrs::new().family(Family::Monospace).color(color);
+                buffer.set_text(&text, &attrs, Shaping::Advanced, None);
+                buffer.shape_until_scroll(&mut self.font_system, false);
+
+                placements.push((buffers.len(), left, top));
+                buffers.push(buffer);
+            }
+        }
+
+        // Block cursor: a filled cell painted on top of the grid.
+        let (cursor_row, cursor_col) = cursor;
+        if cursor_row < grid.rows() {
+            let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
+            buffer.set_size(Some(cell_width.max(1.0)), Some(line_height));
+            let attrs = Attrs::new()
+                .family(Family::Monospace)
+                .color(to_gpu_color(self.theme.cursor));
+            buffer.set_text("\u{2588}", &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(&mut self.font_system, false);
+            placements.push((
+                buffers.len(),
+                cursor_col as f32 * cell_width,
+                cursor_row as f32 * line_height,
+            ));
+            buffers.push(buffer);
+        }
+
+        let areas: Vec<TextArea<'_>> = placements
+            .iter()
+            .map(|(index, left, top)| TextArea {
+                buffer: &buffers[*index],
+                left: *left,
+                top: *top,
+                scale: 1.0,
+                bounds,
+                default_color,
+                custom_glyphs: &[],
+            })
+            .collect();
+
+        self.viewport.update(
+            &self.queue,
+            Resolution {
+                width: self.config.width,
+                height: self.config.height,
+            },
+        );
+
+        if let Err(err) = self.text_renderer.prepare(
+            &self.device,
+            &self.queue,
+            &mut self.font_system,
+            &mut self.atlas,
+            &self.viewport,
+            areas,
+            &mut self.swash_cache,
+        ) {
+            eprintln!("myterm: text prepare failed: {err}");
+        }
+
+        let (r, g, b) = self.theme.background;
+        let clear = wgpu::Color {
+            r: r as f64 / 255.0,
+            g: g as f64 / 255.0,
+            b: b as f64 / 255.0,
+            a: 1.0,
+        };
+
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("myterm pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(clear),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            if let Err(err) = self
+                .text_renderer
+                .render(&self.atlas, &self.viewport, &mut pass)
+            {
+                eprintln!("myterm: text render failed: {err}");
+            }
+        }
+
+        self.queue.submit([encoder.finish()]);
+        drop(frame);
+        self.atlas.trim();
+    }
+
+    fn cell_color(&self, attrs: CellAttrs) -> GpuColor {
+        let (r, g, b) = match attrs.fg {
+            CellColor::Default => self.theme.foreground,
+            CellColor::Indexed(index) => xterm_256(index),
+            CellColor::Rgb(r, g, b) => (r, g, b),
+        };
+        GpuColor::rgb(r, g, b)
+    }
+}
+
+fn to_gpu_color((r, g, b): Rgb) -> GpuColor {
+    GpuColor::rgb(r, g, b)
+}
+
+/// Measure the advance of a monospace glyph to derive the cell width.
+fn measure_cell_width(font_system: &mut FontSystem, metrics: Metrics) -> f32 {
+    let mut probe = Buffer::new(font_system, metrics);
+    probe.set_size(Some(f32::MAX), Some(metrics.line_height));
+    let attrs = Attrs::new().family(Family::Monospace);
+    probe.set_text("M", &attrs, Shaping::Advanced, None);
+    probe.shape_until_scroll(font_system, false);
+    probe
+        .layout_runs()
+        .next()
+        .map(|run| run.line_w)
+        .filter(|width| *width > 0.0)
+        .unwrap_or(metrics.font_size * 0.6)
+}
+
+/// Convert a logical window size into a terminal grid size.
+pub fn grid_size(size: PhysicalSize<u32>, cell: (f32, f32)) -> (u16, u16) {
+    let cols = ((size.width as f32 / cell.0.max(1.0)).floor() as u32).clamp(1, u16::MAX as u32);
+    let rows = ((size.height as f32 / cell.1.max(1.0)).floor() as u32).clamp(1, u16::MAX as u32);
+    (cols as u16, rows as u16)
+}

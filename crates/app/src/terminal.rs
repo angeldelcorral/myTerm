@@ -1,0 +1,113 @@
+//! Terminal session: a PTY child process bridged to a VT parser.
+//!
+//! Output is read on a dedicated thread, parsed into a [`Grid`], and the UI is
+//! woken through a winit user event so rendering stays event-driven.
+
+use std::io::Read;
+use std::sync::{Arc, Mutex};
+
+use myterm_core::{Config, Grid, PtySession, VtParser};
+use winit::event_loop::EventLoopProxy;
+
+/// Events sent from background threads back to the winit event loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserEvent {
+    /// New terminal output is ready to be drawn.
+    Wake,
+    /// The child process ended; the application should exit.
+    Exit,
+}
+
+/// A running terminal session.
+pub struct Terminal {
+    pty: PtySession,
+    parser: Arc<Mutex<VtParser>>,
+}
+
+impl Terminal {
+    /// Spawn the configured shell and begin streaming its output.
+    pub fn spawn(
+        config: &Config,
+        cols: u16,
+        rows: u16,
+        proxy: EventLoopProxy<UserEvent>,
+    ) -> Result<Self, String> {
+        let shell = config.resolved_shell();
+        let (pty, reader) = PtySession::spawn(&shell, &config.shell_args, cols, rows)
+            .map_err(|err| format!("failed to spawn shell: {err}"))?;
+
+        let parser = Arc::new(Mutex::new(VtParser::new(
+            cols as usize,
+            rows as usize,
+            config.scrollback,
+        )));
+        let shared = Arc::clone(&parser);
+
+        std::thread::Builder::new()
+            .name("myterm-pty-reader".to_string())
+            .spawn(move || read_loop(reader, shared, proxy))
+            .map_err(|err| format!("failed to start reader thread: {err}"))?;
+
+        Ok(Self { pty, parser })
+    }
+
+    /// Send raw bytes (already encoded as terminal input) to the child.
+    pub fn write(&mut self, data: &[u8]) {
+        if let Err(err) = self.pty.write_all(data) {
+            eprintln!("myterm: failed to write to pty: {err}");
+        }
+    }
+
+    /// Resize both the PTY and the screen grid.
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        if let Err(err) = self.pty.resize(cols, rows) {
+            eprintln!("myterm: failed to resize pty: {err}");
+        }
+        if let Ok(mut parser) = self.parser.lock() {
+            parser.grid_mut().resize(cols as usize, rows as usize);
+        }
+    }
+
+    /// Clone the current screen and cursor for rendering.
+    pub fn snapshot(&self) -> (Grid, (usize, usize)) {
+        let parser = self
+            .parser
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (parser.grid().clone(), parser.grid().cursor())
+    }
+
+    /// Terminate the child process.
+    pub fn shutdown(&mut self) {
+        if let Err(err) = self.pty.kill() {
+            eprintln!("myterm: failed to kill child: {err}");
+        }
+    }
+}
+
+fn read_loop(
+    mut reader: myterm_core::PtyReader,
+    parser: Arc<Mutex<VtParser>>,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    let mut buffer = [0u8; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                {
+                    let mut parser = parser
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    parser.feed(&buffer[..read]);
+                }
+                if proxy.send_event(UserEvent::Wake).is_err() {
+                    return;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    let _ = proxy.send_event(UserEvent::Exit);
+}

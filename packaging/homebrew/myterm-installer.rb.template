@@ -1,0 +1,40 @@
+# Homebrew formula template for the tap repository (angeldelcorral/homebrew-tap).
+# Fill it with packaging/homebrew/render.sh after a release is published.
+class MytermInstaller < Formula
+  desc "Self-contained installer for the myTerm terminal emulator"
+  homepage "https://github.com/angeldelcorral/myTerm"
+  version "@VERSION@"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/angeldelcorral/myTerm/releases/download/v@VERSION@/myterm-installer-macos-arm64"
+      sha256 "@SHA_MACOS_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/angeldelcorral/myTerm/releases/download/v@VERSION@/myterm-installer-macos-x86_64"
+      sha256 "@SHA_MACOS_X86_64@"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/angeldelcorral/myTerm/releases/download/v@VERSION@/myterm-installer-linux-x86_64"
+      sha256 "@SHA_LINUX_X86_64@"
+    end
+  end
+
+  def install
+    bin.install Dir["myterm-installer-*"].first => "myterm-installer"
+  end
+
+  def caveats
+    <<~EOS
+      Run `myterm-installer` to install myTerm with its icon and launcher entry.
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/myterm-installer --version")
+  end
+end

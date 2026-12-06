@@ -3,3 +3,4 @@
 pub mod cli;
 pub mod payload;
 pub mod plan;
+pub mod tui;

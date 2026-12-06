@@ -230,17 +230,7 @@ fn uninstall(
     err: &mut impl Write,
 ) -> i32 {
     let plan = plan::plan_uninstall(env);
-    // A dry removal tells which of the known paths exist.
-    let present: Vec<_> = match plan::remove(&plan, true) {
-        Ok(outcomes) => outcomes
-            .into_iter()
-            .filter_map(|o| match o {
-                Outcome::Removed(path) => Some(path),
-                _ => None,
-            })
-            .collect(),
-        Err(error) => return fail(err, &error),
-    };
+    let present = plan::present_paths(&plan);
     if present.is_empty() {
         let _ = writeln!(out, "Nothing to remove: myTerm is not installed here.");
         return 0;
@@ -279,7 +269,7 @@ fn fail(err: &mut impl Write, error: &std::io::Error) -> i32 {
     1
 }
 
-fn describe(outcome: &Outcome, future: bool) -> String {
+pub(crate) fn describe(outcome: &Outcome, future: bool) -> String {
     match outcome {
         Outcome::Created(path) => format!(
             "{} {}",

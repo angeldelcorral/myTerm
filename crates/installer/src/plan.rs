@@ -99,17 +99,14 @@ const PNG_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 pub const PNG_SIZES_FOR_TESTS: [u32; 8] = PNG_SIZES;
 
 fn layout(env: &Env) -> (Vec<(PathBuf, Kind)>, Vec<PathBuf>) {
+    let root = install_root(env);
     match env.os {
         Os::Linux => {
-            let prefix = env
-                .prefix
-                .clone()
-                .unwrap_or_else(|| env.home.join(".local"));
-            let icons = prefix.join("share/icons/hicolor");
+            let icons = root.join("share/icons/hicolor");
             let mut files = vec![
-                (prefix.join("bin/myterm"), Kind::Binary),
+                (root.join("bin/myterm"), Kind::Binary),
                 (
-                    prefix.join("share/applications/myterm.desktop"),
+                    root.join("share/applications/myterm.desktop"),
                     Kind::Desktop,
                 ),
                 (icons.join("scalable/apps/myterm.svg"), Kind::Svg),
@@ -123,12 +120,7 @@ fn layout(env: &Env) -> (Vec<(PathBuf, Kind)>, Vec<PathBuf>) {
             (files, Vec::new())
         }
         Os::MacOs => {
-            let apps = env
-                .prefix
-                .clone()
-                .unwrap_or_else(|| env.home.join("Applications"));
-            let app = apps.join("myTerm.app");
-            let contents = app.join("Contents");
+            let contents = root.join("Contents");
             let files = vec![
                 (contents.join("Info.plist"), Kind::Plist),
                 (contents.join("MacOS/myterm"), Kind::Binary),
@@ -138,23 +130,16 @@ fn layout(env: &Env) -> (Vec<(PathBuf, Kind)>, Vec<PathBuf>) {
                 contents.join("MacOS"),
                 contents.join("Resources"),
                 contents,
-                app,
+                root,
             ];
             (files, dirs)
         }
         Os::Windows => {
-            let programs = env.prefix.clone().unwrap_or_else(|| {
-                env.local_app_data
-                    .clone()
-                    .unwrap_or_else(|| env.home.join("AppData").join("Local"))
-                    .join("Programs")
-            });
-            let dir = programs.join("myTerm");
             let files = vec![
-                (dir.join("myterm.exe"), Kind::Binary),
-                (dir.join("myterm.ico"), Kind::Ico),
+                (root.join("myterm.exe"), Kind::Binary),
+                (root.join("myterm.ico"), Kind::Ico),
             ];
-            (files, vec![dir])
+            (files, vec![root])
         }
     }
 }
@@ -194,6 +179,40 @@ fn contents_of(kind: Kind, payload: &Payload) -> Vec<u8> {
         Kind::Icns => payload.icns.clone(),
         Kind::Ico => payload.ico.clone(),
     }
+}
+
+/// The directory the installation lives in (shown to the user).
+pub fn install_root(env: &Env) -> PathBuf {
+    match env.os {
+        Os::Linux => env
+            .prefix
+            .clone()
+            .unwrap_or_else(|| env.home.join(".local")),
+        Os::MacOs => env
+            .prefix
+            .clone()
+            .unwrap_or_else(|| env.home.join("Applications"))
+            .join("myTerm.app"),
+        Os::Windows => env
+            .prefix
+            .clone()
+            .unwrap_or_else(|| {
+                env.local_app_data
+                    .clone()
+                    .unwrap_or_else(|| env.home.join("AppData").join("Local"))
+                    .join("Programs")
+            })
+            .join("myTerm"),
+    }
+}
+
+/// Paths of `plan` that exist on disk right now.
+pub fn present_paths(plan: &Plan) -> Vec<PathBuf> {
+    plan.files
+        .iter()
+        .filter(|spec| spec.path.symlink_metadata().is_ok())
+        .map(|spec| spec.path.clone())
+        .collect()
 }
 
 pub fn plan_install(env: &Env, payload: &Payload) -> Plan {
@@ -634,5 +653,37 @@ mod tests {
         // Uninstall still knows every size an install could have written.
         let removable = plan_uninstall(&env(Os::Linux, Path::new("/h")));
         assert_eq!(removable.files.len(), 3 + PNG_SIZES.len());
+    }
+
+    #[test]
+    fn install_root_is_the_directory_the_user_should_look_in() {
+        assert_eq!(
+            install_root(&env(Os::Linux, Path::new("/home/u"))),
+            PathBuf::from("/home/u/.local")
+        );
+        assert_eq!(
+            install_root(&env(Os::MacOs, Path::new("/Users/u"))),
+            PathBuf::from("/Users/u/Applications/myTerm.app")
+        );
+        assert_eq!(
+            install_root(&env(Os::Windows, Path::new("C:/Users/u"))),
+            PathBuf::from("C:/Users/u/LocalAppData/Programs/myTerm")
+        );
+        let mut e = env(Os::Linux, Path::new("/home/u"));
+        e.prefix = Some(PathBuf::from("/opt/x"));
+        assert_eq!(install_root(&e), PathBuf::from("/opt/x"));
+    }
+
+    #[test]
+    fn present_paths_reports_only_files_that_exist() {
+        let home = scratch();
+        let e = env(Os::Linux, &home);
+        let plan = plan_uninstall(&e);
+        assert!(present_paths(&plan).is_empty());
+        apply(&plan_install(&e, &payload()), false).unwrap();
+        assert_eq!(present_paths(&plan).len(), plan.files.len());
+        std::fs::remove_file(home.join(".local/bin/myterm")).unwrap();
+        assert_eq!(present_paths(&plan).len(), plan.files.len() - 1);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

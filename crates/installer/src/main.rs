@@ -1,10 +1,11 @@
-use std::io;
+use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use myterm_installer::cli::{self, Action};
 use myterm_installer::payload;
 use myterm_installer::plan::{Env, Os};
+use myterm_installer::tui;
 
 fn main() -> ExitCode {
     let options = match cli::parse(std::env::args().skip(1)) {
@@ -30,6 +31,23 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+
+    // A person at a terminal gets the interactive screens; scripts, `--yes`
+    // and `--dry-run` keep the plain text flow.
+    let interactive = options.action == Action::Install
+        && !options.yes
+        && !options.dry_run
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal();
+    if interactive {
+        return match tui::run(env, payload::embedded()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
 
     let code = cli::run(
         &options,

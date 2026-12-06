@@ -67,7 +67,13 @@ impl App {
             }
         };
 
-        let renderer = match Renderer::new(Arc::clone(&window), self.config.font.size, self.theme) {
+        let display = event_loop.owned_display_handle();
+        let renderer = match Renderer::new(
+            Arc::clone(&window),
+            display,
+            self.config.font.size,
+            self.theme,
+        ) {
             Ok(renderer) => renderer,
             Err(err) => {
                 self.fail(event_loop, &format!("failed to initialize renderer: {err}"));

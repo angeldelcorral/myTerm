@@ -18,6 +18,7 @@ use wgpu::{
     RequestAdapterOptions, StoreOp, Surface, SurfaceConfiguration, TextureViewDescriptor,
 };
 use winit::dpi::PhysicalSize;
+use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 type Rgb = (u8, u8, u8);
@@ -116,25 +117,41 @@ pub struct Renderer {
 
 impl Renderer {
     /// Create a renderer for `window`. `font_size` is in logical pixels.
-    pub fn new(window: Arc<Window>, font_size: f32, theme: Theme) -> Result<Self, String> {
-        let instance = Instance::default();
+    pub fn new(
+        window: Arc<Window>,
+        display: OwnedDisplayHandle,
+        font_size: f32,
+        theme: Theme,
+    ) -> Result<Self, String> {
+        // The display handle lets the GL backend (EGL) bind to the Wayland/X11
+        // connection, which is the fallback path on GPUs without usable Vulkan.
+        let instance = Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
+            display,
+        )));
         let surface = instance
             .create_surface(window.clone())
             .map_err(|err| format!("failed to create surface: {err}"))?;
 
-        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|err| {
+        // Prefer a real GPU; fall back to a software adapter if none is usable.
+        let request = |force_fallback_adapter: bool| {
+            pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter,
+                apply_limit_buckets: false,
+            }))
+        };
+        let adapter = request(false).or_else(|_| request(true)).map_err(|err| {
             format!(
                 "no compatible GPU adapter found: {err}\n\
                  hint: install a Vulkan driver for your GPU (Arch: `sudo pacman -S vulkan-intel`, \
-                 `vulkan-radeon` or `vulkan-nouveau`) and retry"
+                 `vulkan-radeon` or `vulkan-nouveau`), or a software one \
+                 (`sudo pacman -S vulkan-swrast`), and retry"
             )
         })?;
+        if std::env::var_os("MYTERM_DEBUG_GPU").is_some() {
+            eprintln!("myterm: using graphics adapter: {:?}", adapter.get_info());
+        }
 
         let (device, queue) =
             pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))
@@ -326,10 +343,17 @@ impl Renderer {
         }
 
         let (r, g, b) = self.theme.background;
+        // Clear values are linear; an sRGB surface encodes them on write, so
+        // pass sRGB theme colors through the inverse transfer function.
+        let channel = if self.config.format.is_srgb() {
+            srgb_to_linear
+        } else {
+            |v: u8| v as f64 / 255.0
+        };
         let clear = wgpu::Color {
-            r: r as f64 / 255.0,
-            g: g as f64 / 255.0,
-            b: b as f64 / 255.0,
+            r: channel(r),
+            g: channel(g),
+            b: channel(b),
             a: 1.0,
         };
 
@@ -360,7 +384,7 @@ impl Renderer {
         }
 
         self.queue.submit([encoder.finish()]);
-        drop(frame);
+        self.queue.present(frame);
         self.atlas.trim();
     }
 
@@ -371,6 +395,16 @@ impl Renderer {
             CellColor::Rgb(r, g, b) => (r, g, b),
         };
         GpuColor::rgb(r, g, b)
+    }
+}
+
+/// Convert an 8-bit sRGB channel to linear light in `0.0..=1.0`.
+fn srgb_to_linear(value: u8) -> f64 {
+    let v = value as f64 / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -398,4 +432,21 @@ pub fn grid_size(size: PhysicalSize<u32>, cell: (f32, f32)) -> (u16, u16) {
     let cols = ((size.width as f32 / cell.0.max(1.0)).floor() as u32).clamp(1, u16::MAX as u32);
     let rows = ((size.height as f32 / cell.1.max(1.0)).floor() as u32).clamp(1, u16::MAX as u32);
     (cols as u16, rows as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::srgb_to_linear;
+
+    #[test]
+    fn srgb_endpoints_are_preserved() {
+        assert_eq!(srgb_to_linear(0), 0.0);
+        assert!((srgb_to_linear(255) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dark_theme_background_stays_dark_in_linear_space() {
+        // #1e1e2e must not be sent as 0.118 to an sRGB surface (shows ~#61).
+        assert!(srgb_to_linear(0x1e) < 0.02);
+    }
 }

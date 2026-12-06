@@ -57,3 +57,31 @@ jobs:
 
       - name: Check
         run: cargo check --workspace --all-targets
+
+  installer:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build myTerm and the installer that embeds it
+        shell: bash
+        run: packaging/build.sh
+
+      - name: Smoke test the installer
+        shell: bash
+        run: |
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          packaging/ci/smoke.sh "target/release/myterm-installer$exe" "target/release/myterm$exe"
+

@@ -260,11 +260,6 @@ impl Config {
     }
 }
 
-/// Return `text` with its top-level `shell` key set to `shell`.
-///
-/// An existing top-level `shell = ...` line is replaced in place. Otherwise a
-/// new line is inserted before the first `[table]` header (top-level keys must
-/// precede tables in TOML), or appended when the file has no tables.
 /// `value` as a single-line TOML basic string.
 ///
 /// `toml::Value`'s `Display` switches to a multi-line string when the value
@@ -287,6 +282,11 @@ fn toml_string(value: &str) -> String {
     out
 }
 
+/// Return `text` with its top-level `shell` key set to `shell`.
+///
+/// An existing top-level `shell = ...` line is replaced in place. Otherwise a
+/// new line is inserted before the first `[table]` header (top-level keys must
+/// precede tables in TOML), or appended when the file has no tables.
 fn set_shell_in_text(text: &str, shell: &str) -> String {
     let new_line = format!("shell = {}", toml_string(shell));
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();

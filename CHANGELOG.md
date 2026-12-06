@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `myterm-installer`: a self-contained TUI installer that embeds myTerm and its
+  icon (Linux `~/.local`, macOS `.app` bundle, Windows with a Start Menu
+  shortcut), with `--yes`, `--dry-run`, `--uninstall` and `--prefix`, backups of
+  files it would replace, and uninstall.
+- `install.sh` one-line installer with SHA-256 verification, a release workflow
+  that builds the installers on tag push, and a Homebrew formula template.
+- CI builds the installer and smoke-tests it on Linux, macOS and Windows.
 - Application icon (neon `>_` prompt), embedded in the window and the Windows
   executable, with a Linux launcher entry and an install/uninstall script.
 - Workspace with `myterm-core` (pure library) and `myterm` (GUI binary).

@@ -14,6 +14,22 @@
 # Extra arguments passed to the shell.
 # shell_args = ["-l"]
 
+# Extra environment variables passed to the child shell. Useful for shell
+# integrations and per-profile setup.
+[env]
+# ZSH_THEME = "agnoster"
+# EDITOR = "nvim"
+
+# Shell integration themes. These are exported as environment variables:
+#   zsh_theme         -> ZSH_THEME   (oh-my-zsh, Linux/macOS)
+#   oh_my_posh_theme  -> POSH_THEME  (oh-my-posh, Windows)
+# Explicit [env] entries above take precedence.
+#
+# Note: oh-my-zsh only applies ZSH_THEME if ~/.zshrc does not hardcode it.
+[shell_integration]
+# zsh_theme = "agnoster"
+# oh_my_posh_theme = "~/themes/clean.omp.json"
+
 # Number of scrollback lines kept in memory.
 scrollback = 10000
 

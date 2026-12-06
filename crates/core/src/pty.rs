@@ -1,5 +1,6 @@
 //! Pseudo-terminal sessions built on `portable-pty` (Unix PTY + Windows ConPTY).
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
@@ -40,6 +41,9 @@ pub struct PtySession {
 impl PtySession {
     /// Spawn `shell` with `args` inside a fresh PTY of the given size.
     ///
+    /// `env` entries are added on top of the inherited environment, so a
+    /// per-profile `ZSH_THEME` or `POSH_THEME` reaches the child shell.
+    ///
     /// Returns the session (for writing and resizing) plus a reader that can be
     /// moved to a background thread to stream the child's output.
     pub fn spawn(
@@ -47,6 +51,7 @@ impl PtySession {
         args: &[String],
         cols: u16,
         rows: u16,
+        env: &BTreeMap<String, String>,
     ) -> Result<(Self, PtyReader), PtyError> {
         let system = native_pty_system();
         let pair = system
@@ -61,6 +66,9 @@ impl PtySession {
         let mut command = CommandBuilder::new(shell);
         for arg in args {
             command.arg(arg);
+        }
+        for (key, value) in env {
+            command.env(key, value);
         }
 
         let child = pair
@@ -129,5 +137,49 @@ impl PtySession {
         self.child
             .kill()
             .map_err(|err| PtyError::Signal(err.to_string()))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn child_receives_environment() {
+        let path = std::env::temp_dir().join(format!(
+            "myterm-env-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let mut env = BTreeMap::new();
+        env.insert("ZSH_THEME".to_string(), "agnoster".to_string());
+
+        let (mut session, _reader) = PtySession::spawn(
+            "/bin/sh",
+            &[
+                "-c".to_string(),
+                format!("printf '%s' \"$ZSH_THEME\" > '{}'", path.display()),
+            ],
+            80,
+            24,
+            &env,
+        )
+        .expect("spawn");
+
+        for _ in 0..200 {
+            if session.try_wait().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let written = std::fs::read_to_string(&path).expect("child wrote the file");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(written, "agnoster");
     }
 }

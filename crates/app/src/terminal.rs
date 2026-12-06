@@ -33,7 +33,8 @@ impl Terminal {
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Self, String> {
         let shell = config.resolved_shell();
-        let (pty, reader) = PtySession::spawn(&shell, &config.shell_args, cols, rows)
+        let env = config.shell_env();
+        let (pty, reader) = PtySession::spawn(&shell, &config.shell_args, cols, rows, &env)
             .map_err(|err| format!("failed to spawn shell: {err}"))?;
 
         let parser = Arc::new(Mutex::new(VtParser::new(

@@ -79,8 +79,10 @@ handles writes, resize and child termination.
 ### `config.rs`
 
 A serde/TOML model with defaults at every level, so a partial or missing config
-never fails startup. `resolved_shell` falls back to `$SHELL` then `/bin/sh`, and
-`default_path` implements the XDG config location.
+never fails startup. `resolved_shell` falls back to `$SHELL` then `/bin/sh`,
+`default_path` implements the XDG config location, `shell_env` merges explicit
+`[env]` entries with the derived `ZSH_THEME`/`POSH_THEME` theme variables, and
+`available_shells` lists executable shells on `PATH`.
 
 ## The app
 

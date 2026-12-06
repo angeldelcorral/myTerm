@@ -75,6 +75,15 @@ shell = "/bin/zsh"          # optional; falls back to $SHELL, then /bin/sh
 shell_args = ["-l"]
 scrollback = 10000
 
+# Extra environment variables for the shell (per-profile setup).
+[env]
+ZSH_THEME = "agnoster"
+
+[shell_integration]
+# oh-my-zsh (Linux/macOS) -> ZSH_THEME; oh-my-posh (Windows) -> POSH_THEME.
+zsh_theme = "agnoster"
+# oh_my_posh_theme = "~/themes/clean.omp.json"
+
 [font]
 family = "monospace"
 size = 14.0
@@ -90,6 +99,12 @@ background = "#1e1e2e"
 cursor = "#f5e0dc"
 ```
 
+`[env]` is applied on top of the inherited environment. Theme values set in
+`[shell_integration]` become `ZSH_THEME` / `POSH_THEME`, and explicit `[env]`
+entries win. oh-my-zsh only honors `ZSH_THEME` when `~/.zshrc` does not hardcode
+it; on native Windows, zsh does not run, so use oh-my-posh (or WSL/MSYS2).
+`Config::available_shells()` lists shells detected on `PATH`.
+
 If the file is missing or invalid, myTerm starts with built-in defaults.
 
 ## What works today
@@ -100,6 +115,9 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
 - Real PTY session (Unix PTY / Windows ConPTY) with keyboard input.
 - Block cursor, GPU text rendering, configurable theme and font size.
 - TOML configuration with defaults.
+- Per-profile environment variables plus oh-my-zsh / oh-my-posh theme selection
+  (`ZSH_THEME` / `POSH_THEME`) from config.
+- Shell detection on `PATH` via `Config::available_shells()`.
 
 ## Roadmap
 
@@ -108,18 +126,13 @@ Planned, not yet implemented:
 - Alternate screen, mouse reporting and bracketed paste.
 - Text selection, copy/paste and scrollback navigation.
 - Tabs and split panes.
-- **Shell selection and onboarding.** Pick or switch the login shell (bash,
-  zsh, fish, PowerShell) from the UI or config, detect installed shells and
-  remember the choice per profile.
-- **zsh + oh-my-zsh on Linux and macOS.** Detect zsh, offer to make it myTerm's
-  shell, guide the oh-my-zsh install, and change the active theme from myTerm's
-  config. Themes are driven by per-profile environment variables (for example
-  `ZSH_THEME`), documented so `~/.zshrc` does not hardcode the value.
-- **Windows shell integrations.** oh-my-posh profiles for PowerShell; oh-my-zsh
-  only inside WSL or MSYS2, because oh-my-zsh is zsh-only and zsh does not run
-  natively on Windows. The same profile and theme configuration applies.
-- **Per-profile environment variables.** A config `env` map so shell
-  integrations and themes can be set without hand-editing dotfiles.
+- **Shell picker UI and onboarding.** Choose or switch the login shell (bash,
+  zsh, fish, PowerShell) from the UI; config-level `shell`/`shell_args` and
+  `PATH` detection already work, the picker and per-profile history are planned.
+- **Guided oh-my-zsh / oh-my-posh setup.** Detect zsh and offer to install
+  oh-my-zsh on Linux/macOS, and oh-my-posh on Windows; theme selection from
+  config already works through `[env]` and `[shell_integration]`. oh-my-zsh is
+  zsh-only and on native Windows runs only under WSL/MSYS2.
 - Font ligatures and font fallback chains.
 - Ligature-aware shaping tuning and HiDPI polish.
 - Windows and macOS release packaging.

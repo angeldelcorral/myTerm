@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Workspace with `myterm-core` (pure library) and `myterm` (GUI binary).
+- Incremental VT/ANSI parser: CSI, SGR (16/256/truecolor), cursor movement,
+  erase, insert/delete, scroll, UTF-8, sequences split across reads.
+- Screen grid with cursor, bounded scrollback and resize.
+- PTY session (Unix PTY / Windows ConPTY) with a background reader thread.
+- GPU renderer: `winit` window, `wgpu` surface, `glyphon` text and block cursor.
+- Keyboard input translation, including Ctrl/Cmd letter sequences.
+- TOML configuration (shell, scrollback, font, window, theme) with defaults.
+- Project docs: README, ARCHITECTURE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.
+- GitHub Actions CI on Linux, Windows and macOS (build, test, fmt, clippy).
+- Issue and pull request templates.
+
+## [0.1.0] - TBD
+
+Initial public release.

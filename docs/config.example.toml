@@ -1,0 +1,36 @@
+# myTerm configuration example.
+#
+# Copy this file to:
+#   Linux/macOS: $XDG_CONFIG_HOME/myterm/config.toml
+#                (usually ~/.config/myterm/config.toml)
+#   Windows:     %APPDATA%\myterm\config.toml   (when supported)
+#
+# Every key is optional. Missing keys fall back to the built-in defaults shown
+# here. An unreadable or invalid file makes myTerm start with all defaults.
+
+# Shell to launch. Omit to use $SHELL, falling back to /bin/sh.
+# shell = "/bin/zsh"
+
+# Extra arguments passed to the shell.
+# shell_args = ["-l"]
+
+# Number of scrollback lines kept in memory.
+scrollback = 10000
+
+[font]
+# Font family. A monospace family is recommended; shaping uses the first
+# available match.
+family = "monospace"
+# Font size in logical pixels.
+size = 14.0
+
+[window]
+width = 1024
+height = 640
+title = "myTerm"
+
+[theme]
+# All colors are #rrggbb. Invalid values fall back to the default.
+foreground = "#d8dee9"
+background = "#1e1e2e"
+cursor = "#f5e0dc"

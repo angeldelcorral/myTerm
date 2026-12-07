@@ -1414,6 +1414,7 @@ version = "0.1.0"
 dependencies = [
  "glyphon",
  "myterm-core",
+ "myterm-update",
  "pollster",
  "wgpu",
  "winit",

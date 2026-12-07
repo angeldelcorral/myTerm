@@ -10,13 +10,22 @@ use myterm_core::{Config, Grid, PtySession, VtParser};
 use winit::event_loop::EventLoopProxy;
 
 /// Events sent from background threads back to the winit event loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum UserEvent {
     /// New terminal output is ready to be drawn.
     Wake,
     /// The session with this id ended. Sessions replaced by a shell switch
     /// also report here, so the application must ignore stale ids.
     Exit(u64),
+    /// A newer version exists.
+    UpdateFound(Box<myterm_update::Available>),
+    /// A manual check found nothing newer.
+    UpdateUpToDate,
+    /// A manual check could not reach the server.
+    UpdateCheckFailed(String),
+    /// The installer was downloaded and verified; it is at this path.
+    UpdateDownloaded(std::path::PathBuf),
+    UpdateDownloadFailed(String),
 }
 
 /// A running terminal session.

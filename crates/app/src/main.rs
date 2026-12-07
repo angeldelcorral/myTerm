@@ -6,12 +6,14 @@ mod keys;
 mod renderer;
 mod shortcuts;
 mod terminal;
+mod updater;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use myterm_core::layout::{Axis, PaneId, Rect};
 use myterm_core::tabs::{Closed, Tabs};
+use myterm_core::update::{UpdateAction, UpdatePrompt, UpdateScreen};
 use myterm_core::{command_line, Config, Grid, SetupAction, SetupMenu, ShellPicker};
 use renderer::{grid_size, PaneView, Renderer, Theme};
 use shortcuts::Action;
@@ -45,6 +47,18 @@ struct App {
     setup: Option<SetupMenu>,
     /// First-run welcome screen; it takes all keyboard input while shown.
     welcome: bool,
+    /// The update notice; it takes all keyboard input while shown.
+    update: Option<UpdatePrompt>,
+    /// The release the notice is about, kept to download it.
+    update_found: Option<myterm_update::Available>,
+    /// A release found in the background while another screen was open.
+    update_waiting: Option<myterm_update::Available>,
+    /// Where the installer put this copy; `None` when it did not.
+    update_prefix: Option<std::path::PathBuf>,
+    /// The installer running after us. Its standard input is a pipe we hold
+    /// open; it closes when this process ends, which tells the installer that
+    /// myTerm has exited.
+    handoff: Option<std::process::Child>,
     /// Id given to the next spawned session. It differs from the pane id so a
     /// session replaced by a shell switch can be told apart when it ends.
     next_session_id: u64,
@@ -68,6 +82,11 @@ impl App {
             picker: None,
             setup: None,
             welcome: false,
+            update: None,
+            update_found: None,
+            update_waiting: None,
+            update_prefix: updater::install_prefix(),
+            handoff: None,
             next_session_id: 0,
             modifiers: ModifiersState::default(),
             fatal: false,
@@ -130,7 +149,100 @@ impl App {
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.welcome = Config::is_first_run(&Config::default_path());
+        if updater::background_check_enabled(&self.config, |name| std::env::var(name).ok()) {
+            updater::spawn_check(self.proxy.clone(), false);
+        }
         self.request_redraw();
+    }
+
+    /// Show a release found while another screen was open, once none is.
+    fn show_waiting_update(&mut self) {
+        if self.welcome || self.picker.is_some() || self.setup.is_some() || self.update.is_some() {
+            return;
+        }
+        if let Some(found) = self.update_waiting.take() {
+            self.show_update(found);
+        }
+    }
+
+    fn show_update(&mut self, found: myterm_update::Available) {
+        let offer = updater::offer_for(&found, self.sessions.len(), &self.update_prefix);
+        self.update = Some(UpdatePrompt::offer(offer));
+        self.update_found = Some(found);
+        self.request_redraw();
+    }
+
+    fn close_update(&mut self) {
+        self.update = None;
+        self.update_found = None;
+        self.request_redraw();
+    }
+
+    fn on_update_key(&mut self, event: &KeyEvent) {
+        let Some(key) = updater::update_key(&event.logical_key) else {
+            return;
+        };
+        // A failed check has no release to install: Enter tries the check again.
+        let check_failed = self.update_found.is_none()
+            && self
+                .update
+                .as_ref()
+                .is_some_and(|p| matches!(p.screen(), UpdateScreen::Failed(_)));
+        if check_failed && key == myterm_core::update::UpdateKey::Enter {
+            self.close_update();
+            updater::spawn_check(self.proxy.clone(), true);
+            return;
+        }
+        let Some(prompt) = self.update.as_mut() else {
+            return;
+        };
+        match prompt.press(key) {
+            UpdateAction::None => self.request_redraw(),
+            UpdateAction::Close => self.close_update(),
+            UpdateAction::Skip(version) => {
+                updater::remember_skip(version);
+                self.close_update();
+            }
+            UpdateAction::Install => {
+                if let Some(found) = self.update_found.clone() {
+                    updater::spawn_download(self.proxy.clone(), found);
+                }
+                self.request_redraw();
+            }
+        }
+    }
+
+    /// The installer is downloaded and verified: start it, then close myTerm
+    /// so it can replace the files.
+    fn hand_over(&mut self, event_loop: &ActiveEventLoop, installer: std::path::PathBuf) {
+        let downloading = self
+            .update
+            .as_ref()
+            .is_some_and(|p| *p.screen() == UpdateScreen::Downloading);
+        let (true, Some(prefix)) = (downloading, self.update_prefix.clone()) else {
+            return;
+        };
+        match myterm_update::install::spawn_handoff(&installer, &prefix, &updater::log_path()) {
+            Ok(child) => {
+                self.handoff = Some(child);
+                for terminal in self.sessions.values_mut() {
+                    terminal.shutdown();
+                }
+                event_loop.exit();
+            }
+            Err(error) => self.update_failed(error.to_string()),
+        }
+    }
+
+    /// A download or hand-over failed. Only the screen that is waiting for it
+    /// changes; a late result for a screen that is gone is ignored.
+    fn update_failed(&mut self, message: String) {
+        if let Some(prompt) = self.update.as_mut() {
+            if *prompt.screen() == UpdateScreen::Downloading {
+                prompt.failed(message);
+                self.request_redraw();
+            }
+        }
     }
 
     fn take_session_id(&mut self) -> u64 {
@@ -440,6 +552,9 @@ impl App {
 
     /// The full-window screen of whichever overlay is open, if any.
     fn overlay_screen(&self, cols: usize, rows: usize) -> Option<Grid> {
+        if let (false, Some(prompt)) = (self.welcome, &self.update) {
+            return Some(prompt.render(cols, rows));
+        }
         if self.welcome {
             let shell = self.config.resolved_shell();
             let path = Config::default_path();
@@ -543,9 +658,20 @@ impl App {
 
         if self.welcome {
             self.on_welcome_key(event);
+            self.show_waiting_update();
             return;
         }
         let ctrl = self.modifiers.control_key();
+        if self.update.is_some() {
+            self.on_update_key(event);
+            return;
+        }
+        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'u') {
+            if self.picker.is_none() && self.setup.is_none() && !event.repeat {
+                updater::spawn_check(self.proxy.clone(), true);
+            }
+            return;
+        }
         if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 's') {
             self.toggle_picker();
             return;
@@ -556,10 +682,12 @@ impl App {
         }
         if self.setup.is_some() {
             self.on_setup_key(event);
+            self.show_waiting_update();
             return;
         }
         if self.picker.is_some() {
             self.on_picker_key(event);
+            self.show_waiting_update();
             return;
         }
 
@@ -602,6 +730,31 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Wake => self.request_redraw(),
+            UserEvent::UpdateFound(found) => {
+                if self.update.is_some() {
+                    // Already looking at an update screen; leave it alone.
+                } else if self.welcome || self.picker.is_some() || self.setup.is_some() {
+                    self.update_waiting = Some(*found);
+                } else {
+                    self.show_update(*found);
+                }
+            }
+            UserEvent::UpdateUpToDate => {
+                if self.update.is_none() {
+                    self.update = Some(UpdatePrompt::up_to_date(updater::current_version()));
+                    self.request_redraw();
+                }
+            }
+            UserEvent::UpdateCheckFailed(message) => {
+                if self.update.is_none() {
+                    let mut prompt = UpdatePrompt::up_to_date(updater::current_version());
+                    prompt.failed(message);
+                    self.update = Some(prompt);
+                    self.request_redraw();
+                }
+            }
+            UserEvent::UpdateDownloaded(path) => self.hand_over(event_loop, path),
+            UserEvent::UpdateDownloadFailed(message) => self.update_failed(message),
             UserEvent::Exit(id) => {
                 // A session replaced by a shell switch, or closed from the
                 // keyboard, also reports here; only a live session closes its pane.

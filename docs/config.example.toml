@@ -53,3 +53,10 @@ title = "myTerm"
 foreground = "#d8dee9"
 background = "#1e1e2e"
 cursor = "#f5e0dc"
+
+[update]
+# Look for a new version in the background (at most once a day) and offer it
+# with its release notes. Set to false to never contact the update server on
+# your own. Ctrl+Shift+U always checks. The environment variable
+# MYTERM_NO_UPDATE_CHECK=1 also turns the background check off.
+check = true

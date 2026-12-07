@@ -32,6 +32,22 @@ pub struct Config {
     pub font: FontConfig,
     pub window: WindowConfig,
     pub theme: ThemeConfig,
+    pub update: UpdateConfig,
+}
+
+/// Update settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct UpdateConfig {
+    /// Look for a new version in the background. Set to `false` to never
+    /// contact the update server on your own (Ctrl+Shift+U still works).
+    pub check: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self { check: true }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -83,6 +99,7 @@ impl Default for Config {
             font: FontConfig::default(),
             window: WindowConfig::default(),
             theme: ThemeConfig::default(),
+            update: UpdateConfig::default(),
         }
     }
 }
@@ -469,6 +486,25 @@ mod tests {
         assert!(!path.with_extension("toml.tmp").exists());
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn update_checks_are_on_unless_switched_off() {
+        assert!(Config::default().update.check);
+        assert!(Config::load_from_str("").unwrap().update.check);
+        assert!(Config::load_from_str("[update]\n").unwrap().update.check);
+        assert!(
+            !Config::load_from_str("[update]\ncheck = false\n")
+                .unwrap()
+                .update
+                .check
+        );
+        assert_eq!(
+            Config::load_from_str("scrollback = 5\n")
+                .unwrap()
+                .scrollback,
+            5
+        );
     }
 
     #[test]

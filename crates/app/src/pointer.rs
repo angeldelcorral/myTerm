@@ -204,24 +204,28 @@ mod tests {
 
     #[test]
     fn hits_find_tabs_dividers_and_panes() {
-        // The tab bar is four rows tall, so the panes start on row 4.
-        let panes = [(1, rect(0, 4, 40, 20)), (2, rect(41, 4, 39, 20))];
+        // The tab bar is two rows tall, so the panes start on row 2.
+        let panes = [(1, rect(0, 2, 40, 22)), (2, rect(41, 2, 39, 22))];
         let dividers = [Divider {
             axis: Axis::SideBySide,
-            rect: rect(40, 4, 1, 20),
+            rect: rect(40, 2, 1, 22),
         }];
         let spans = [(0usize, 0usize, 8usize), (1, 8, 8)];
         let at = |c, r| hit((c, r), Some(&spans), &panes, &dividers);
         assert_eq!(at(3, 0), Hit::Tab(0));
-        assert_eq!(at(3, 3), Hit::Tab(0), "the last bar row is part of the tab");
+        assert_eq!(
+            at(3, 1),
+            Hit::Tab(0),
+            "the second bar row is part of the tab"
+        );
         assert_eq!(at(9, 1), Hit::Tab(1));
         assert_eq!(at(30, 0), Hit::Nothing, "empty part of the bar");
         assert_eq!(
             at(40, 5),
-            Hit::Divider(rect(40, 4, 1, 20), Axis::SideBySide)
+            Hit::Divider(rect(40, 2, 1, 22), Axis::SideBySide)
         );
-        assert_eq!(at(10, 5), Hit::Pane(1, rect(0, 4, 40, 20)));
-        assert_eq!(at(41, 4), Hit::Pane(2, rect(41, 4, 39, 20)));
+        assert_eq!(at(10, 5), Hit::Pane(1, rect(0, 2, 40, 22)));
+        assert_eq!(at(41, 2), Hit::Pane(2, rect(41, 2, 39, 22)));
         // Without a tab bar, row 0 belongs to the panes.
         let panes = [(1, rect(0, 0, 80, 24))];
         assert_eq!(

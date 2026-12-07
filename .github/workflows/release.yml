@@ -24,16 +24,18 @@ jobs:
             asset: myterm-installer-linux-x86_64
             exe: ""
             smoke: true
+          # Both macOS installers are built by one job so the release waits for a
+          # single macOS runner, which are scarce and queued for 15 minutes (until
+          # GitHub cancelled the job) when two were requested.
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: myterm-installer-macos-arm64
             exe: ""
             smoke: true
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset: myterm-installer-macos-x86_64
-            exe: ""
-            smoke: false # built on an arm64 runner; cannot be run there reliably
+            # Built on the arm64 runner after the first one; it cannot be run
+            # there reliably, so it has no smoke test.
+            extra_target: x86_64-apple-darwin
+            extra_asset: myterm-installer-macos-x86_64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: myterm-installer-windows-x86_64.exe
@@ -45,7 +47,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.extra_target && format(',{0}', matrix.extra_target) || '' }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -75,6 +77,15 @@ jobs:
           else
             shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
           fi
+
+      - name: Build and name the second installer of this job
+        if: matrix.extra_target
+        shell: bash
+        run: |
+          packaging/build.sh --target ${{ matrix.extra_target }}
+          cp "target/${{ matrix.extra_target }}/release/myterm-installer" "dist/${{ matrix.extra_asset }}"
+          cd dist
+          shasum -a 256 "${{ matrix.extra_asset }}" > "${{ matrix.extra_asset }}.sha256"
 
       - uses: actions/upload-artifact@v4
         with:

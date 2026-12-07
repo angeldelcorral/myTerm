@@ -6,7 +6,7 @@ myTerm is a from-scratch, MIT-licensed terminal focused on one thing: a small,
 predictable, GPU-accelerated core that starts instantly and stays out of your
 way. It is inspired by the ergonomics of iTerm2 but shares no code with it.
 
-> **Status: early development (0.4.2).** The emulation core, PTY bridge and GPU
+> **Status: early development (0.4.3).** The emulation core, PTY bridge and GPU
 > renderer are working and tested. See [Roadmap](#roadmap) for what is not here
 > yet.
 

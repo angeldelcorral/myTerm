@@ -12,20 +12,22 @@ const DIM: (u8, u8, u8) = (0x6c, 0x70, 0x86);
 /// Background of the active tab, a step lighter than the window.
 const TAB_FILL: (u8, u8, u8) = (0x31, 0x32, 0x44);
 /// The button after the last tab that opens a new one.
-const NEW_TAB: &str = " + ";
+const NEW_TAB: &str = "  +  ";
 /// Longest tab label, in characters.
 const MAX_LABEL: usize = 16;
 
-/// A tab's text: a marker column, its number counting from 1, and its label.
-fn tab_text(index: usize, label: &str, active: bool) -> String {
+/// Height of the tab bar, in rows. The label sits in the middle of it.
+pub const BAR_ROWS: u16 = 2;
+
+/// A tab's text: its number counting from 1 and its label, with room around.
+fn tab_text(index: usize, label: &str) -> String {
     let name = if label.chars().count() > MAX_LABEL {
         let kept: String = label.chars().take(MAX_LABEL - 1).collect();
         format!("{kept}\u{2026}")
     } else {
         label.to_string()
     };
-    let marker = if active { '\u{258e}' } else { ' ' };
-    format!("{marker}{} {name} ", index + 1)
+    format!("  {} {name}  ", index + 1)
 }
 
 /// Where each visible tab sits in a bar `cols` wide: its index, first column
@@ -35,7 +37,7 @@ pub fn tab_spans(cols: usize, labels: &[String], active: usize) -> Vec<(usize, u
     let widths: Vec<usize> = labels
         .iter()
         .enumerate()
-        .map(|(i, label)| tab_text(i, label, i == active).chars().count())
+        .map(|(i, label)| tab_text(i, label).chars().count())
         .collect();
     // The first visible tab is the leftmost one that still leaves room for
     // everything up to and including the active tab.
@@ -48,10 +50,7 @@ pub fn tab_spans(cols: usize, labels: &[String], active: usize) -> Vec<(usize, u
     let mut col = 0;
     for (index, label) in labels.iter().enumerate().skip(first) {
         let is_active = index == active;
-        let width = tab_text(index, label, is_active)
-            .chars()
-            .take(cols - col)
-            .count();
+        let width = tab_text(index, label).chars().take(cols - col).count();
         if width < widths[index] && !is_active {
             break;
         }
@@ -91,18 +90,20 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
                     color: ACCENT,
                     bold: true,
                     fill: None,
+                    rows: usize::from(BAR_ROWS),
                 };
             }
             Run {
                 col,
                 row: 0,
-                text: tab_text(index, &labels[index], is_active)
+                text: tab_text(index, &labels[index])
                     .chars()
                     .take(width)
                     .collect(),
                 color: if is_active { ACCENT } else { DIM },
                 bold: is_active,
                 fill: is_active.then_some(TAB_FILL),
+                rows: usize::from(BAR_ROWS),
             }
         })
         .collect()
@@ -147,6 +148,7 @@ pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
                         color,
                         bold: false,
                         fill: None,
+                        rows: 1,
                     });
                 }
             }
@@ -157,6 +159,7 @@ pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
                 color,
                 bold: false,
                 fill: None,
+                rows: 1,
             }),
         }
     }
@@ -186,7 +189,10 @@ mod tests {
     fn each_tab_is_numbered_from_one_and_the_active_one_is_marked() {
         let runs = tab_bar(80, &labels(&["zsh", "bash", "fish"]), 1);
         let texts: Vec<&str> = runs.iter().map(|x| x.text.as_str()).collect();
-        assert_eq!(texts, vec![" 1 zsh ", "\u{258e}2 bash ", " 3 fish ", " + "]);
+        assert_eq!(
+            texts,
+            vec!["  1 zsh  ", "  2 bash  ", "  3 fish  ", "  +  "]
+        );
         assert!(runs.iter().all(|x| x.row == 0));
     }
 
@@ -222,10 +228,7 @@ mod tests {
     #[test]
     fn a_long_label_is_cut_with_an_ellipsis() {
         let runs = tab_bar(80, &labels(&["a-very-long-shell-name-indeed"]), 0);
-        assert_eq!(
-            runs[0].text,
-            format!("\u{258e}1 {}\u{2026} ", "a-very-long-she")
-        );
+        assert_eq!(runs[0].text, format!("  1 {}\u{2026}  ", "a-very-long-she"));
     }
 
     #[test]
@@ -234,7 +237,7 @@ mod tests {
         for active in 0..names.len() {
             let runs = tab_bar(24, &names, active);
             assert!(
-                runs.iter().any(|x| x.text.starts_with('\u{258e}')),
+                runs.iter().any(|x| x.fill.is_some()),
                 "active tab {active} must be drawn"
             );
             for run in &runs {
@@ -347,6 +350,7 @@ mod tests {
         assert_eq!(tab_at(&spans, col + width - 1), Some(1));
         let runs = tab_bar(80, &labels, 0);
         assert_eq!(runs[1].text.trim(), "+");
+        assert!(runs.iter().all(|r| r.rows == usize::from(BAR_ROWS)));
         assert_eq!(runs[1].col, col);
     }
 

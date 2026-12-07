@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The tab bar is twice as tall, with wider tabs; the label is centered in it.
+- With split panes, the focused pane has a blue outline and the others have a
+  darker background and dimmer text.
+
 ## [0.4.2] - 2026-12-07
 
 ### Added

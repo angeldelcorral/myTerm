@@ -2,6 +2,7 @@
 
 use crate::cell::{Attrs, Color};
 use crate::grid::Grid;
+use crate::mouse::MouseModes;
 
 /// Most parameters kept for one CSI sequence; extras are ignored. xterm keeps 16,
 /// and without a cap a stream of `;` grows the vector without bound.
@@ -31,6 +32,7 @@ pub struct VtParser {
     utf8_have: usize,
     utf8_len: usize,
     osc: Vec<u8>,
+    mouse: MouseModes,
     /// Number of BEL characters seen (useful for notifications).
     pub bell_count: u64,
 }
@@ -49,6 +51,7 @@ impl VtParser {
             utf8_have: 0,
             utf8_len: 0,
             osc: Vec::new(),
+            mouse: MouseModes::default(),
             bell_count: 0,
         }
     }
@@ -59,6 +62,11 @@ impl VtParser {
 
     pub fn grid_mut(&mut self) -> &mut Grid {
         &mut self.grid
+    }
+
+    /// The mouse reporting the running program asked for.
+    pub fn mouse_modes(&self) -> MouseModes {
+        self.mouse
     }
 
     /// Feed a chunk of bytes. Sequences may span chunk boundaries.
@@ -211,9 +219,14 @@ impl VtParser {
     fn dispatch_csi(&mut self, final_byte: char) {
         let params = std::mem::take(&mut self.params);
         // Sequences with a private marker (`>`, `<`, `=`, `?`) mean something
-        // different from their plain forms (`ESC[>4;2m` is not SGR), and none of
-        // them is implemented yet.
+        // different from their plain forms (`ESC[>4;2m` is not SGR). Only the
+        // mouse modes of `CSI ? Pm h/l` are implemented; the rest are ignored.
         if self.private != '\0' {
+            if self.private == '?' && matches!(final_byte, 'h' | 'l') {
+                for mode in &params {
+                    self.mouse.set(*mode, final_byte == 'h');
+                }
+            }
             return;
         }
         let count = |i: usize| -> usize {
@@ -583,5 +596,30 @@ mod hardening_tests {
         let mut p = VtParser::new(40, 3, 0);
         p.feed(b"\x1b]0;title\x07ok\x1b]0;t2\x1b\\!");
         assert_eq!(row(&p, 0), "ok!");
+    }
+
+    #[test]
+    fn mouse_modes_follow_decset_and_decrst() {
+        use crate::mouse::Tracking;
+        let mut p = VtParser::new(10, 3, 0);
+        assert!(!p.mouse_modes().active());
+        p.feed(b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(p.mouse_modes().tracking, Tracking::Press);
+        assert!(p.mouse_modes().sgr);
+        // Several modes in one sequence, split across chunks.
+        p.feed(b"\x1b[?10");
+        p.feed(b"02;25h");
+        assert_eq!(p.mouse_modes().tracking, Tracking::Drag);
+        p.feed(b"\x1b[?1002l\x1b[?1006l");
+        assert_eq!(p.mouse_modes(), MouseModes::default());
+    }
+
+    #[test]
+    fn other_private_sequences_still_change_nothing() {
+        let mut p = VtParser::new(10, 3, 0);
+        p.feed(b"\x1b[?25lab\x1b[>4;2mc");
+        assert_eq!(p.grid().cell(0, 0).ch, 'a');
+        assert_eq!(p.grid().cell(0, 2).ch, 'c');
+        assert!(!p.mouse_modes().active());
     }
 }

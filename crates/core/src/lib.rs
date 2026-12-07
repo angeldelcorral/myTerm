@@ -8,6 +8,7 @@ pub mod config;
 pub mod grid;
 pub mod help;
 pub mod layout;
+pub mod mouse;
 mod overlay;
 pub mod picker;
 pub mod pty;

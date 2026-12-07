@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use crate::quads::{Quads, Rect as QuadRect};
 use glyphon::{
     Attrs, Buffer, Cache, Color as GpuColor, Family, FontSystem, Metrics, Resolution, Shaping,
     SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
@@ -115,6 +116,8 @@ pub struct Run {
     pub text: String,
     pub color: Rgb,
     pub bold: bool,
+    /// A solid background behind the run's cells.
+    pub fill: Option<Rgb>,
 }
 
 /// Width of the margin on each side of the cells, in cell widths.
@@ -136,6 +139,7 @@ pub struct Renderer {
     atlas: TextAtlas,
     viewport: Viewport,
     text_renderer: TextRenderer,
+    quads: Quads,
     metrics: Metrics,
     cell_width: f32,
     cell_height: f32,
@@ -224,6 +228,8 @@ impl Renderer {
         let text_renderer =
             TextRenderer::new(&mut atlas, &device, MultisampleState::default(), None);
 
+        let quads = Quads::new(&device, config.format);
+
         Ok(Self {
             failed_frames: 0,
             surface,
@@ -237,6 +243,7 @@ impl Renderer {
             atlas,
             viewport,
             text_renderer,
+            quads,
             metrics,
             cell_width,
             cell_height: metrics.line_height,
@@ -443,6 +450,29 @@ impl Renderer {
             eprintln!("myterm: text prepare failed: {err}");
         }
 
+        // Fills go under the text. Their colors are linear on an sRGB surface,
+        // which encodes them on write, just like the clear color below.
+        let linear = if self.config.format.is_srgb() {
+            srgb_to_linear
+        } else {
+            |v: u8| v as f64 / 255.0
+        };
+        let fills: Vec<QuadRect> = runs
+            .iter()
+            .filter_map(|run| {
+                let (r, g, b) = run.fill?;
+                Some(QuadRect {
+                    left: pad + run.col as f32 * cell_width,
+                    top: run.row as f32 * line_height,
+                    width: run.text.chars().count() as f32 * cell_width,
+                    height: line_height,
+                    color: [linear(r) as f32, linear(g) as f32, linear(b) as f32],
+                })
+            })
+            .collect();
+        self.quads
+            .prepare(&self.queue, &fills, (window_w as f32, window_h as f32));
+
         let (r, g, b) = self.theme.background;
         // Clear values are linear; an sRGB surface encodes them on write, so
         // pass sRGB theme colors through the inverse transfer function.
@@ -476,6 +506,7 @@ impl Renderer {
                 multiview_mask: None,
             });
 
+            self.quads.draw(&mut pass);
             if let Err(err) = self
                 .text_renderer
                 .render(&self.atlas, &self.viewport, &mut pass)

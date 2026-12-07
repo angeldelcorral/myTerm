@@ -6,6 +6,7 @@ mod icon;
 mod keys;
 mod mouse;
 mod pointer;
+mod quads;
 mod renderer;
 mod shortcuts;
 mod terminal;

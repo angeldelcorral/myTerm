@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The active tab has a solid background, drawn by a small rectangle pipeline
+  under the text.
+
 ## [0.4.1] - 2026-12-07
 
 ### Changed

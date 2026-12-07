@@ -9,6 +9,8 @@ use crate::renderer::Run;
 
 const ACCENT: (u8, u8, u8) = (0x89, 0xb4, 0xfa);
 const DIM: (u8, u8, u8) = (0x6c, 0x70, 0x86);
+/// Background of the active tab, a step lighter than the window.
+const TAB_FILL: (u8, u8, u8) = (0x31, 0x32, 0x44);
 /// The button after the last tab that opens a new one.
 const NEW_TAB: &str = " + ";
 /// Longest tab label, in characters.
@@ -88,6 +90,7 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
                     text: NEW_TAB.to_string(),
                     color: ACCENT,
                     bold: true,
+                    fill: None,
                 };
             }
             Run {
@@ -99,6 +102,7 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
                     .collect(),
                 color: if is_active { ACCENT } else { DIM },
                 bold: is_active,
+                fill: is_active.then_some(TAB_FILL),
             }
         })
         .collect()
@@ -142,6 +146,7 @@ pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
                         text: "\u{2502}".to_string(),
                         color,
                         bold: false,
+                        fill: None,
                     });
                 }
             }
@@ -151,6 +156,7 @@ pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
                 text: "\u{2500}".repeat(usize::from(rect.cols)),
                 color,
                 bold: false,
+                fill: None,
             }),
         }
     }
@@ -189,6 +195,21 @@ mod tests {
         let runs = tab_bar(80, &labels(&["zsh", "bash"]), 0);
         assert_eq!(runs[0].col, 0);
         assert_eq!(runs[1].col, width(&runs[0]));
+    }
+
+    #[test]
+    fn only_the_active_tab_has_a_background_fill() {
+        let runs = tab_bar(80, &labels(&["zsh", "bash", "fish"]), 1);
+        let fills: Vec<Option<(u8, u8, u8)>> = runs.iter().map(|r| r.fill).collect();
+        assert_eq!(fills, vec![None, Some(TAB_FILL), None, None]);
+        let divider_runs = dividers(
+            &[Divider {
+                axis: Axis::SideBySide,
+                rect: r(40, 1, 1, 10),
+            }],
+            r(0, 1, 40, 10),
+        );
+        assert!(divider_runs.iter().all(|r| r.fill.is_none()));
     }
 
     #[test]

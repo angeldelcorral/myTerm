@@ -4,6 +4,14 @@ use std::collections::VecDeque;
 
 use crate::cell::{Attrs, Cell};
 
+/// The main screen, kept aside while a program shows the alternate one.
+#[derive(Debug, Clone)]
+struct MainScreen {
+    screen: Vec<Vec<Cell>>,
+    region_top: usize,
+    region_bottom: usize,
+}
+
 /// A terminal screen grid with a bounded scrollback buffer.
 #[derive(Debug, Clone)]
 pub struct Grid {
@@ -25,6 +33,8 @@ pub struct Grid {
     /// screen unless a program set margins with `CSI t ; b r`.
     region_top: usize,
     region_bottom: usize,
+    /// Set while the alternate screen is shown: the main screen waiting to come back.
+    alt: Option<MainScreen>,
 }
 
 impl Grid {
@@ -46,6 +56,7 @@ impl Grid {
             saved_cursor: (0, 0, Attrs::default()),
             region_top: 0,
             region_bottom: rows - 1,
+            alt: None,
         }
     }
 
@@ -114,6 +125,7 @@ impl Grid {
             saved_cursor: self.saved_cursor,
             region_top: self.region_top,
             region_bottom: self.region_bottom,
+            alt: None,
         }
     }
 
@@ -144,7 +156,12 @@ impl Grid {
     /// Like [`Grid::clone_visible`] it does not copy the whole history.
     pub fn view(&self, offset: usize) -> (Grid, Option<(usize, usize)>) {
         let history = self.scrollback.len();
-        let offset = offset.min(history);
+        // The alternate screen has no history to scroll back into.
+        let offset = if self.alt.is_some() {
+            0
+        } else {
+            offset.min(history)
+        };
         let start = history - offset;
         let screen: Vec<Vec<Cell>> = (start..start + self.rows)
             .map(|i| {
@@ -171,6 +188,7 @@ impl Grid {
             saved_cursor: self.saved_cursor,
             region_top: self.region_top,
             region_bottom: self.region_bottom,
+            alt: None,
         };
         (grid, cursor)
     }
@@ -305,6 +323,38 @@ impl Grid {
 
     // ---- scrolling ----
 
+    /// True while the alternate screen is shown.
+    pub fn is_alt(&self) -> bool {
+        self.alt.is_some()
+    }
+
+    /// Show a blank alternate screen, keeping the main one (and its history)
+    /// aside. Does nothing when it is already shown.
+    pub fn enter_alt(&mut self) {
+        if self.alt.is_some() {
+            return;
+        }
+        let blank: Vec<Vec<Cell>> = (0..self.rows).map(|_| self.blank_line()).collect();
+        let main = MainScreen {
+            screen: std::mem::replace(&mut self.screen, blank),
+            region_top: self.region_top,
+            region_bottom: self.region_bottom,
+        };
+        self.alt = Some(main);
+        self.reset_scroll_region();
+    }
+
+    /// Bring the main screen back. False when the alternate one was not shown.
+    pub fn leave_alt(&mut self) -> bool {
+        let Some(main) = self.alt.take() else {
+            return false;
+        };
+        self.screen = main.screen;
+        self.region_top = main.region_top;
+        self.region_bottom = main.region_bottom;
+        true
+    }
+
     /// True when no margins are set, so the whole screen scrolls.
     fn region_is_full(&self) -> bool {
         self.region_top == 0 && self.region_bottom + 1 == self.rows
@@ -340,7 +390,7 @@ impl Grid {
     pub fn scroll_up(&mut self, n: usize) {
         let height = self.region_bottom - self.region_top + 1;
         let n = n.max(1).min(height);
-        let full = self.region_is_full();
+        let full = self.region_is_full() && self.alt.is_none();
         for _ in 0..n {
             let line = self.screen.remove(self.region_top);
             if full {
@@ -480,6 +530,7 @@ impl Grid {
     // ---- reset / resize ----
 
     pub fn reset(&mut self) {
+        self.alt = None;
         self.screen = (0..self.rows)
             .map(|_| self.blank_line_with(self.cols))
             .collect();
@@ -491,10 +542,9 @@ impl Grid {
         self.reset_scroll_region();
     }
 
-    pub fn resize(&mut self, cols: usize, rows: usize) {
-        let cols = cols.max(1);
-        let rows = rows.max(1);
-
+    /// Resize the screen being shown; `history` says whether lines that scroll
+    /// off the top go to the scrollback (not on the alternate screen).
+    fn resize_shown(&mut self, cols: usize, rows: usize, history: bool) {
         for line in self.screen.iter_mut() {
             line.resize(cols, Cell::default());
         }
@@ -511,7 +561,9 @@ impl Grid {
             }
             let line = self.screen.remove(0);
             self.cursor_row = self.cursor_row.saturating_sub(1);
-            self.push_scrollback(line);
+            if history {
+                self.push_scrollback(line);
+            }
         }
         while self.screen.len() < rows {
             self.screen.push(self.blank_line_with(cols));
@@ -522,6 +574,30 @@ impl Grid {
         self.reset_scroll_region();
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
+    }
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+        let Some(mut hidden) = self.alt.take() else {
+            self.resize_shown(cols, rows, true);
+            return;
+        };
+        // The main screen is out of sight: keep its bottom lines, send the rest
+        // to the history, and let the alternate one resize without feeding it.
+        for line in hidden.screen.iter_mut() {
+            line.resize(cols, Cell::default());
+        }
+        while hidden.screen.len() > rows {
+            let line = hidden.screen.remove(0);
+            self.push_scrollback(line);
+        }
+        while hidden.screen.len() < rows {
+            hidden.screen.push(vec![Cell::default(); cols]);
+        }
+        hidden.region_top = 0;
+        hidden.region_bottom = rows - 1;
+        self.alt = Some(hidden);
+        self.resize_shown(cols, rows, false);
     }
 }
 

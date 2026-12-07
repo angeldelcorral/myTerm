@@ -224,7 +224,7 @@ impl VtParser {
         if self.private != '\0' {
             if self.private == '?' && matches!(final_byte, 'h' | 'l') {
                 for mode in &params {
-                    self.mouse.set(*mode, final_byte == 'h');
+                    self.private_mode(*mode, final_byte == 'h');
                 }
             }
             return;
@@ -274,6 +274,29 @@ impl VtParser {
             // Ansi modes, device reports and tab stops are TODO.
             'h' | 'l' | 'n' | 'c' | 'g' => {}
             _ => {}
+        }
+    }
+
+    /// `CSI ? <mode> h` (`on`) or `l`. Modes not listed here are ignored.
+    fn private_mode(&mut self, mode: u32, on: bool) {
+        match mode {
+            // 1049 also saves the cursor on the way in and restores it on the way out.
+            1049 if on => {
+                if !self.grid.is_alt() {
+                    self.grid.save_cursor();
+                }
+                self.grid.enter_alt();
+            }
+            1049 => {
+                if self.grid.leave_alt() {
+                    self.grid.restore_cursor();
+                }
+            }
+            47 | 1047 if on => self.grid.enter_alt(),
+            47 | 1047 => {
+                self.grid.leave_alt();
+            }
+            _ => self.mouse.set(mode, on),
         }
     }
 
@@ -720,5 +743,88 @@ mod hardening_tests {
             1,
             "the whole screen scrolls again"
         );
+    }
+
+    #[test]
+    fn the_alternate_screen_comes_and_goes_without_touching_the_main_one() {
+        let mut p = VtParser::new(8, 3, 10);
+        p.feed(b"main\x1b[2;3H");
+        let cursor = p.grid().cursor();
+        p.feed(b"\x1b[?1049h");
+        assert!(p.grid().is_alt());
+        assert_eq!(
+            screen_text(&p),
+            vec!["", "", ""],
+            "the alternate screen starts blank"
+        );
+        p.feed(b"\x1b[1;1Hvim\x1b[3;1Hstatus");
+        assert_eq!(screen_text(&p), vec!["vim", "", "status"]);
+        p.feed(b"\x1b[?1049l");
+        assert!(!p.grid().is_alt());
+        assert_eq!(screen_text(&p), vec!["main", "", ""]);
+        assert_eq!(p.grid().cursor(), cursor, "1049 restores the cursor");
+    }
+
+    #[test]
+    fn modes_47_and_1047_switch_without_moving_the_cursor_back() {
+        let mut p = VtParser::new(8, 3, 0);
+        p.feed(b"main\x1b[?47h\x1b[3;5Hx\x1b[?47l");
+        assert_eq!(screen_text(&p), vec!["main", "", ""]);
+        assert_eq!(p.grid().cursor(), (2, 5), "47 does not restore the cursor");
+        p.feed(b"\x1b[?1047h\x1b[?1047l");
+        assert!(!p.grid().is_alt());
+    }
+
+    #[test]
+    fn the_alternate_screen_adds_nothing_to_the_history() {
+        let mut p = VtParser::new(6, 2, 10);
+        p.feed(b"a\r\nb\r\nc");
+        assert_eq!(p.grid().scrollback_len(), 1);
+        p.feed(b"\x1b[?1049h1\r\n2\r\n3\r\n4\r\n5");
+        assert_eq!(
+            p.grid().scrollback_len(),
+            1,
+            "alternate output stays out of the history"
+        );
+        // It is never shown scrolled back either.
+        let (shown, _) = p.grid().view(5);
+        assert_eq!(shown.cell(0, 0).ch, '4');
+        p.feed(b"\x1b[?1049l");
+        assert_eq!(screen_text(&p), vec!["b", "c"]);
+        assert_eq!(p.grid().scrollback_len(), 1);
+    }
+
+    #[test]
+    fn entering_twice_does_not_lose_the_main_screen() {
+        let mut p = VtParser::new(6, 2, 0);
+        p.feed(b"keep\x1b[?1049h\x1b[?1049hjunk\x1b[?1049l");
+        assert_eq!(screen_text(&p), vec!["keep", ""]);
+        // Leaving while on the main screen changes nothing.
+        p.feed(b"\x1b[?1049l");
+        assert_eq!(screen_text(&p), vec!["keep", ""]);
+    }
+
+    #[test]
+    fn resizing_on_the_alternate_screen_resizes_both() {
+        let mut p = VtParser::new(6, 3, 10);
+        p.feed(b"one\r\ntwo\r\nthree\x1b[?1049h");
+        p.grid_mut().resize(8, 2);
+        assert_eq!(p.grid().rows(), 2);
+        assert_eq!(
+            p.grid().scrollback_len(),
+            1,
+            "the hidden main screen sent a line to the history"
+        );
+        p.feed(b"\x1b[?1049l");
+        assert_eq!(p.grid().cols(), 8);
+        assert_eq!(screen_text(&p), vec!["two", "three"]);
+    }
+
+    #[test]
+    fn a_full_reset_leaves_the_alternate_screen() {
+        let mut p = VtParser::new(6, 2, 0);
+        p.feed(b"x\x1b[?1049hy\x1bc");
+        assert!(!p.grid().is_alt());
+        assert_eq!(screen_text(&p), vec!["", ""]);
     }
 }

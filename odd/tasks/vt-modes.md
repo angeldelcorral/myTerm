@@ -16,7 +16,7 @@ Branch: `feat/vt-modes` (stacked on `feat/mouse`, which it needs for the wheel a
 ## Tasks
 
 - [x] T1 — core: scroll regions (S2, S6) — Risk: item 3 (shared scroll code)
-- [ ] T2 — core: alternate screen + modes 47/1047/1049 (S3)
+- [x] T2 — core: alternate screen + modes 47/1047/1049 (S3)
 - [ ] T3 — core: bracketed paste, application cursor keys and cursor visibility modes (S4)
 - [ ] T4 — app: keys, paste wrapping, cursor visibility, wheel as arrows, selection/view reset on a screen switch (S4, S5)
 - [ ] T5 — docs, differential check against the base commit, run real programs through the parser (S6)

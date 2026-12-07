@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
 ### Changed
 
 - The tab bar is always visible, even with a single tab, and ends with a `+`
   button that opens a new tab.
 - The window keeps a margin of two columns on each side of the terminal. The
   pointer position, the grid size and the drawing all account for it.
+
+### Fixed
+
+- Clippy no longer fails on Windows for an import used only by a Unix test.
 
 ## [0.4.0] - 2026-12-07
 

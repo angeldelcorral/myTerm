@@ -55,6 +55,11 @@ again=$("$installer" --yes --prefix "$prefix")
 grep -q unchanged <<< "$again" || fail "a second install should report unchanged files"
 ! grep -q 'backup' <<< "$again" || fail "a second install must not create backups"
 
+# The update hand-over: with its input already closed the installer must not
+# hang, and over an identical install it changes nothing.
+waited=$("$installer" --yes --prefix "$prefix" --after-exit < /dev/null)
+grep -q unchanged <<< "$waited" || fail "--after-exit should install normally once input is closed"
+
 "$installer" --uninstall --yes --prefix "$prefix"
 [ ! -e "$installed" ] || fail "uninstall left the binary behind"
 if [ -n "$lnk" ]; then

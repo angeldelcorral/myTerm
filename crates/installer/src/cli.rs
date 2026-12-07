@@ -23,6 +23,12 @@ pub struct Options {
     /// Show what would happen without touching the disk.
     pub dry_run: bool,
     pub prefix: Option<PathBuf>,
+    /// Wait until standard input is closed before touching anything. myTerm
+    /// holds the other end of that pipe while it runs, so this is how an update
+    /// waits for the application to exit.
+    pub after_exit: bool,
+    /// Start myTerm again when done.
+    pub launch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +61,11 @@ OPTIONS:
     -h, --help         Show this help
     -V, --version      Show the installer version
 
+Used by myTerm when it updates itself:
+        --after-exit   Wait until standard input is closed before installing
+                       (myTerm keeps it open until it has exited)
+        --launch       Start myTerm again when done
+
 An existing file with different contents is never overwritten silently: it is
 kept next to the new one as <name>.myterm-backup.
 ";
@@ -65,6 +76,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Options, CliErro
         yes: false,
         dry_run: false,
         prefix: None,
+        after_exit: false,
+        launch: false,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -72,6 +85,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Options, CliErro
             "-y" | "--yes" => options.yes = true,
             "--dry-run" => options.dry_run = true,
             "--uninstall" => options.action = Action::Uninstall,
+            "--after-exit" => options.after_exit = true,
+            "--launch" => options.launch = true,
             "-h" | "--help" => options.action = Action::Help,
             "-V" | "--version" => options.action = Action::Version,
             "--prefix" => {
@@ -314,6 +329,41 @@ mod tests {
     }
 
     #[test]
+    fn the_update_flags_are_off_by_default_and_each_turns_on_alone() {
+        let o = parse(args(&["--yes"])).unwrap();
+        assert!(!o.after_exit && !o.launch);
+        let o = parse(args(&["--after-exit"])).unwrap();
+        assert!(o.after_exit && !o.launch);
+        let o = parse(args(&["--launch"])).unwrap();
+        assert!(!o.after_exit && o.launch);
+        let o = parse(args(&[
+            "--yes",
+            "--prefix",
+            "/p",
+            "--after-exit",
+            "--launch",
+        ]))
+        .unwrap();
+        assert!(o.yes && o.after_exit && o.launch);
+        assert_eq!(o.prefix, Some(PathBuf::from("/p")));
+        assert_eq!(o.action, Action::Install);
+    }
+
+    #[test]
+    fn the_update_flags_do_not_change_what_the_older_flags_mean() {
+        let o = parse(args(&["--uninstall", "--yes"])).unwrap();
+        assert_eq!(
+            (o.action, o.yes, o.after_exit, o.launch),
+            (Action::Uninstall, true, false, false)
+        );
+        assert!(
+            parse(args(&["--after-exit=1"])).is_err(),
+            "it takes no value"
+        );
+        assert!(parse(args(&["--launch", "extra"])).is_err());
+    }
+
+    #[test]
     fn no_arguments_means_an_interactive_install() {
         let o = parse(args(&[])).unwrap();
         assert_eq!(
@@ -322,7 +372,9 @@ mod tests {
                 action: Action::Install,
                 yes: false,
                 dry_run: false,
-                prefix: None
+                prefix: None,
+                after_exit: false,
+                launch: false,
             }
         );
     }
@@ -485,6 +537,8 @@ mod tests {
             yes,
             dry_run,
             prefix: None,
+            after_exit: false,
+            launch: false,
         }
     }
 

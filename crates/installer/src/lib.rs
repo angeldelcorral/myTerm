@@ -1,6 +1,7 @@
 //! Installer for myTerm: plans where files go on each OS and applies the plan.
 
 pub mod cli;
+pub mod launch;
 pub mod payload;
 pub mod plan;
 pub mod tui;

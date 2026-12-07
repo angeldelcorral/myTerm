@@ -1,7 +1,7 @@
 //! Glue between the window and the `myterm-update` crate: background checks,
 //! the download, and the files an update leaves on disk.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use myterm_core::update::{plain_notes, Offer, UpdateKey, Version};
@@ -18,22 +18,36 @@ pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("the crate version is X.Y.Z")
 }
 
-/// Folder for what updating leaves behind; it sits in the user's own config
-/// folder so no other user can plant files in it.
-fn update_dir() -> PathBuf {
+/// Where updating keeps its files. They sit in the user's own config folder so
+/// no other user can plant files there. Only `download` is ever emptied: the
+/// state (skipped version, last check) and the log live beside it.
+#[derive(Debug, PartialEq)]
+struct Paths {
+    state: PathBuf,
+    log: PathBuf,
+    download: PathBuf,
+}
+
+fn paths_in(config_dir: &Path) -> Paths {
+    let dir = config_dir.join("update");
+    Paths {
+        state: dir.join("state.json"),
+        log: dir.join("update.log"),
+        download: dir.join("download"),
+    }
+}
+
+fn paths() -> Paths {
     let config = Config::default_path();
-    config
-        .parent()
-        .map(|dir| dir.join("update"))
-        .unwrap_or_else(|| PathBuf::from("update"))
+    paths_in(config.parent().unwrap_or_else(|| Path::new(".")))
 }
 
 fn state_path() -> PathBuf {
-    update_dir().join("state.json")
+    paths().state
 }
 
 pub fn log_path() -> PathBuf {
-    update_dir().join("update.log")
+    paths().log
 }
 
 fn now() -> u64 {
@@ -115,7 +129,7 @@ pub fn spawn_download(proxy: EventLoopProxy<UserEvent>, found: Available) {
             ),
             Some((installer, checksum)) => {
                 let source = Source::from_env(|name| std::env::var(name).ok());
-                let dir = update_dir();
+                let dir = paths().download;
                 clean_dir(&dir);
                 match download_installer(&UreqHttp, &source, installer, checksum, &dir) {
                     Ok(path) => UserEvent::UpdateDownloaded(path),
@@ -163,6 +177,15 @@ mod tests {
             },
             installer: installer.then(|| (asset("i"), asset("i.sha256"))),
         }
+    }
+
+    #[test]
+    fn cleaning_the_download_folder_cannot_touch_the_state_or_the_log() {
+        let p = paths_in(Path::new("/cfg/myterm"));
+        assert_eq!(p.download, Path::new("/cfg/myterm/update/download"));
+        assert!(!p.state.starts_with(&p.download));
+        assert!(!p.log.starts_with(&p.download));
+        assert_eq!(p.state.parent(), p.log.parent());
     }
 
     #[test]

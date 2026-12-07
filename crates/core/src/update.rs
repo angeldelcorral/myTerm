@@ -66,8 +66,15 @@ pub fn installer_asset(os: &str, arch: &str) -> Option<&'static str> {
 /// Release notes (Markdown) as plain lines for the update screen.
 pub fn plain_notes(markdown: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
+    let mut title_dropped = false;
     for raw in markdown.lines() {
         let line = raw.trim();
+        // The screen has its own title, so a heading that opens the notes is
+        // dropped; the ones after it name groups of changes and stay.
+        if line.starts_with('#') && lines.is_empty() && !title_dropped {
+            title_dropped = true;
+            continue;
+        }
         let line = line.trim_start_matches('#').trim_start();
         let line = match line.strip_prefix("* ").or_else(|| line.strip_prefix("- ")) {
             Some(item) => format!("\u{2022} {}", plain_inline(item)),
@@ -471,12 +478,31 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_before_any_content_is_dropped_but_later_headings_stay() {
+        // The update screen has its own "What's new" title; GitHub's generated
+        // notes open with a heading of their own.
+        assert_eq!(
+            plain_notes("## What's Changed\n\n### Fixes\n* one\n### Features\n* two"),
+            vec![
+                "Fixes".to_string(),
+                "\u{2022} one".to_string(),
+                "Features".to_string(),
+                "\u{2022} two".to_string(),
+            ]
+        );
+        assert!(plain_notes("# Title only").is_empty());
+        assert_eq!(
+            plain_notes("text\n## Later"),
+            vec!["text".to_string(), "Later".to_string()]
+        );
+    }
+
+    #[test]
     fn markdown_notes_become_plain_lines() {
         let md = "## What's Changed\r\n* feat: **tabs** and `splits` by @someone in https://x/pull/1\n- fix: see [the docs](https://example.com/docs)\n\n\n\n**Full Changelog**: https://x/compare/v1...v2\n";
         assert_eq!(
             plain_notes(md),
             vec![
-                "What's Changed".to_string(),
                 "\u{2022} feat: tabs and splits by @someone in https://x/pull/1".to_string(),
                 "\u{2022} fix: see the docs".to_string(),
                 String::new(),

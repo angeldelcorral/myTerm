@@ -13,8 +13,12 @@ const DIM: (u8, u8, u8) = (0x6c, 0x70, 0x86);
 const TAB_FILL: (u8, u8, u8) = (0x31, 0x32, 0x44);
 /// The button after the last tab that opens a new one.
 const NEW_TAB: &str = "  +  ";
+/// Blank columns on each side of a tab's text.
+const PAD: &str = "    ";
+/// Shortest label field, in characters, so short names still make wide tabs.
+const MIN_LABEL: usize = 12;
 /// Longest tab label, in characters.
-const MAX_LABEL: usize = 16;
+const MAX_LABEL: usize = 28;
 
 /// Height of the tab bar, in rows. The label sits in the middle of it.
 pub const BAR_ROWS: u16 = 2;
@@ -27,7 +31,7 @@ fn tab_text(index: usize, label: &str) -> String {
     } else {
         label.to_string()
     };
-    format!("  {} {name}  ", index + 1)
+    format!("{PAD}{} {name:<MIN_LABEL$}{PAD}", index + 1, name = name)
 }
 
 /// Where each visible tab sits in a bar `cols` wide: its index, first column
@@ -191,7 +195,12 @@ mod tests {
         let texts: Vec<&str> = runs.iter().map(|x| x.text.as_str()).collect();
         assert_eq!(
             texts,
-            vec!["  1 zsh  ", "  2 bash  ", "  3 fish  ", "  +  "]
+            vec![
+                "    1 zsh             ",
+                "    2 bash            ",
+                "    3 fish            ",
+                "  +  "
+            ]
         );
         assert!(runs.iter().all(|x| x.row == 0));
     }
@@ -227,8 +236,15 @@ mod tests {
 
     #[test]
     fn a_long_label_is_cut_with_an_ellipsis() {
-        let runs = tab_bar(80, &labels(&["a-very-long-shell-name-indeed"]), 0);
-        assert_eq!(runs[0].text, format!("  1 {}\u{2026}  ", "a-very-long-she"));
+        let runs = tab_bar(
+            80,
+            &labels(&["/home/user/projects/a-very-long-directory-name"]),
+            0,
+        );
+        assert_eq!(
+            runs[0].text,
+            format!("    1 {}\u{2026}    ", "/home/user/projects/a-very-")
+        );
     }
 
     #[test]

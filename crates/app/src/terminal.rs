@@ -94,9 +94,24 @@ impl Terminal {
         self.id
     }
 
-    /// Short name of the shell running here, such as `zsh`.
-    pub fn label(&self) -> &str {
-        &self.label
+    /// The text for this session's tab: the title its program set, else its
+    /// working directory, else the shell's name.
+    pub fn tab_title(&self) -> String {
+        let (title, reported) = {
+            let parser = self.lock();
+            (
+                parser.title().map(str::to_string),
+                parser.cwd().map(str::to_string),
+            )
+        };
+        let cwd = reported.or_else(|| self.pty.process_id().and_then(process_cwd));
+        let home = std::env::var("HOME").ok();
+        tab_title(
+            title.as_deref(),
+            cwd.as_deref(),
+            home.as_deref(),
+            &self.label,
+        )
     }
 
     /// Send raw bytes (already encoded as terminal input) to the child.
@@ -246,4 +261,81 @@ fn read_loop(
         }
     }
     let _ = proxy.send_event(UserEvent::Exit(id));
+}
+
+/// Pick the tab text: a program's title beats the directory, which beats the
+/// shell's name. A directory under `home` is written with a leading `~`.
+fn tab_title(title: Option<&str>, cwd: Option<&str>, home: Option<&str>, shell: &str) -> String {
+    if let Some(title) = title.filter(|t| !t.is_empty()) {
+        return title.to_string();
+    }
+    let Some(cwd) = cwd.filter(|c| !c.is_empty()) else {
+        return shell.to_string();
+    };
+    if let Some(home) = home.filter(|h| !h.is_empty() && *h != "/") {
+        if cwd == home {
+            return "~".to_string();
+        }
+        if let Some(rest) = cwd.strip_prefix(home).filter(|r| r.starts_with('/')) {
+            return format!("~{rest}");
+        }
+    }
+    cwd.to_string()
+}
+
+/// The working directory of a process, where the system exposes it.
+#[cfg(target_os = "linux")]
+fn process_cwd(pid: u32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_cwd(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::tab_title;
+
+    #[test]
+    fn a_program_title_wins() {
+        assert_eq!(
+            tab_title(Some("vim a.rs"), Some("/x"), None, "zsh"),
+            "vim a.rs"
+        );
+    }
+
+    #[test]
+    fn the_directory_is_used_without_a_title() {
+        assert_eq!(
+            tab_title(None, Some("/srv/app"), Some("/home/u"), "zsh"),
+            "/srv/app"
+        );
+        assert_eq!(
+            tab_title(Some(""), Some("/srv/app"), None, "zsh"),
+            "/srv/app"
+        );
+    }
+
+    #[test]
+    fn home_is_abbreviated() {
+        let home = Some("/home/u");
+        assert_eq!(tab_title(None, Some("/home/u"), home, "zsh"), "~");
+        assert_eq!(
+            tab_title(None, Some("/home/u/src/x"), home, "zsh"),
+            "~/src/x"
+        );
+        assert_eq!(
+            tab_title(None, Some("/home/user2"), home, "zsh"),
+            "/home/user2"
+        );
+    }
+
+    #[test]
+    fn the_shell_name_is_the_last_resort() {
+        assert_eq!(tab_title(None, None, Some("/home/u"), "zsh"), "zsh");
+    }
 }

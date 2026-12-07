@@ -465,14 +465,14 @@ impl App {
         })
     }
 
-    /// The text of each tab in the tab bar: the shell of its focused pane.
+    /// The text of each tab in the tab bar: the title of its focused pane.
     fn tab_labels(&self) -> Vec<String> {
         (0..self.tabs.len())
             .map(|index| {
                 self.tabs
                     .focused_in(index)
                     .and_then(|pane| self.sessions.get(&pane))
-                    .map(|terminal| terminal.label().to_string())
+                    .map(|terminal| terminal.tab_title())
                     .unwrap_or_default()
             })
             .collect()

@@ -33,6 +33,10 @@ pub struct VtParser {
     utf8_have: usize,
     utf8_len: usize,
     osc: Vec<u8>,
+    /// Window title set by the program with OSC 0 or 2.
+    title: Option<String>,
+    /// Working directory reported with OSC 7.
+    cwd: Option<String>,
     mouse: MouseModes,
     modes: TermModes,
     /// Number of BEL characters seen (useful for notifications).
@@ -53,6 +57,8 @@ impl VtParser {
             utf8_have: 0,
             utf8_len: 0,
             osc: Vec::new(),
+            title: None,
+            cwd: None,
             mouse: MouseModes::default(),
             modes: TermModes::default(),
             bell_count: 0,
@@ -401,9 +407,49 @@ impl VtParser {
     }
 
     fn finish_osc(&mut self) {
-        // Titles and other OSC payloads are not surfaced yet.
+        let payload = String::from_utf8_lossy(&self.osc).into_owned();
         self.osc.clear();
+        let Some((code, value)) = payload.split_once(';') else {
+            return;
+        };
+        match code {
+            "0" | "2" => self.title = Some(value.trim().to_string()).filter(|t| !t.is_empty()),
+            "7" => self.cwd = path_from_uri(value),
+            _ => {}
+        }
     }
+
+    /// The title the running program set, if any.
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// The working directory the shell reported with OSC 7, if any.
+    pub fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+}
+
+/// The path in a `file://host/path` URI, with `%XX` escapes decoded.
+fn path_from_uri(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    let path = &rest[rest.find('/')?..];
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    Some(String::from_utf8_lossy(&out).into_owned()).filter(|p| !p.is_empty())
 }
 
 fn parse_extended_color(params: &[u32], i: usize) -> Option<(Color, usize)> {
@@ -892,5 +938,35 @@ mod hardening_tests {
         assert!(!p.modes().cursor_visible);
         p.feed(b"\x1b[?1;2004h");
         assert!(p.modes().app_cursor_keys && p.modes().bracketed_paste);
+    }
+
+    #[test]
+    fn osc_0_and_2_set_the_title_with_either_terminator() {
+        let mut p = VtParser::new(20, 3, 0);
+        assert_eq!(p.title(), None);
+        p.feed(b"\x1b]0;first\x07");
+        assert_eq!(p.title(), Some("first"));
+        p.feed(b"\x1b]2;second\x1b\\");
+        assert_eq!(p.title(), Some("second"));
+        p.feed(b"\x1b]2;\x07");
+        assert_eq!(p.title(), None, "an empty title clears it");
+        assert_eq!(row(&p, 0), "", "a title is never drawn");
+    }
+
+    #[test]
+    fn osc_7_reports_the_working_directory() {
+        let mut p = VtParser::new(20, 3, 0);
+        p.feed(b"\x1b]7;file://host/home/a%20b/src\x07");
+        assert_eq!(p.cwd(), Some("/home/a b/src"));
+        p.feed(b"\x1b]7;not-a-uri\x07");
+        assert_eq!(p.cwd(), None);
+    }
+
+    #[test]
+    fn other_osc_codes_leave_title_and_cwd_alone() {
+        let mut p = VtParser::new(20, 3, 0);
+        p.feed(b"\x1b]0;t\x07\x1b]52;c;aGk=\x07\x1b]11;?\x07");
+        assert_eq!(p.title(), Some("t"));
+        assert_eq!(p.cwd(), None);
     }
 }

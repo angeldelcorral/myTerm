@@ -128,17 +128,18 @@ mod tests {
 
         let (program, args) = launch_command(&env(Os::MacOs, None));
         assert_eq!(program, PathBuf::from("open"));
-        assert_eq!(
-            args,
-            vec![OsString::from("/home/u/Applications/myTerm.app")]
-        );
+        // Built with `join`, so the separator is the platform's own.
+        let app = PathBuf::from("/home/u")
+            .join("Applications")
+            .join("myTerm.app");
+        assert_eq!(args, vec![app.into_os_string()]);
 
         let (program, args) = launch_command(&env(Os::MacOs, Some("/Apps")));
         assert_eq!(
             (program, args),
             (
                 PathBuf::from("open"),
-                vec![OsString::from("/Apps/myTerm.app")]
+                vec![PathBuf::from("/Apps").join("myTerm.app").into_os_string()]
             )
         );
 

@@ -16,6 +16,7 @@ pub mod selection;
 pub mod setup;
 pub mod tabs;
 pub mod update;
+pub mod view;
 pub mod vt;
 pub mod welcome;
 
@@ -26,4 +27,5 @@ pub use picker::ShellPicker;
 pub use pty::{PtyError, PtyReader, PtySession};
 pub use selection::{Granularity, Selection};
 pub use setup::{command_line, SetupAction, SetupMenu};
+pub use view::ScrollView;
 pub use vt::VtParser;

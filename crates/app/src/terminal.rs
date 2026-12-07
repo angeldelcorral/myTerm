@@ -3,10 +3,13 @@
 //! Output is read on a dedicated thread, parsed into a [`Grid`], and the UI is
 //! woken through a winit user event so rendering stays event-driven.
 
+use std::cell::{Cell, RefCell};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
-use myterm_core::{Config, Grid, PtySession, VtParser};
+use myterm_core::mouse::MouseModes;
+use myterm_core::selection::Point;
+use myterm_core::{Config, Granularity, Grid, PtySession, ScrollView, Selection, VtParser};
 use winit::event_loop::EventLoopProxy;
 
 /// Events sent from background threads back to the winit event loop.
@@ -37,6 +40,9 @@ pub struct Terminal {
     size: (u16, u16),
     pty: PtySession,
     parser: Arc<Mutex<VtParser>>,
+    /// How far the pane is scrolled back into its history.
+    view: RefCell<ScrollView>,
+    selection: Cell<Option<Selection>>,
 }
 
 impl Terminal {
@@ -74,6 +80,8 @@ impl Terminal {
             size: (cols, rows),
             pty,
             parser,
+            view: RefCell::new(ScrollView::default()),
+            selection: Cell::new(None),
         })
     }
 
@@ -108,14 +116,92 @@ impl Terminal {
         }
     }
 
-    /// Copy the visible screen and cursor for rendering. The scrollback is not
-    /// copied: it is not drawn, and cloning it cost over 10 ms per frame.
-    pub fn snapshot(&self) -> (Grid, (usize, usize)) {
-        let parser = self
-            .parser
+    /// Copy what the pane shows, for rendering: the live screen, or the history
+    /// when scrolled back, with the selection drawn reversed. Only the visible
+    /// rows are copied: cloning the whole history cost over 10 ms per frame.
+    pub fn snapshot(&self) -> (Grid, Option<(usize, usize)>) {
+        let parser = self.lock();
+        let grid = parser.grid();
+        let mut view = self.view.borrow_mut();
+        view.sync(grid);
+        grid.view_selected(view.offset(), self.selection.get().as_ref())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VtParser> {
+        self.parser
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (parser.grid().clone_visible(), parser.grid().cursor())
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The mouse reporting the program running here asked for.
+    // Used by the mouse handling added next.
+    #[allow(dead_code)]
+    pub fn mouse_modes(&self) -> MouseModes {
+        self.lock().mouse_modes()
+    }
+
+    /// Scroll the history: positive `lines` go towards older output.
+    // Used by the mouse handling added next.
+    #[allow(dead_code)]
+    pub fn scroll_lines(&self, lines: i32) {
+        let parser = self.lock();
+        let mut view = self.view.borrow_mut();
+        let amount = lines.unsigned_abs() as usize;
+        if lines > 0 {
+            view.scroll_back(amount, parser.grid());
+        } else {
+            view.scroll_forward(amount, parser.grid());
+        }
+    }
+
+    /// The user typed or pasted: show the live screen and drop the selection.
+    pub fn typed(&self) {
+        self.view.borrow_mut().reset();
+        self.selection.set(None);
+    }
+
+    /// The text at a cell of what is shown now.
+    fn point_at(&self, row: usize, col: usize) -> Point {
+        let parser = self.lock();
+        let view = self.view.borrow();
+        let top = parser.grid().abs_row(0) - view.offset() as u64;
+        (top + row as u64, col)
+    }
+
+    // Used by the mouse handling added next.
+    #[allow(dead_code)]
+    pub fn begin_selection(&self, row: usize, col: usize, granularity: Granularity) {
+        let at = self.point_at(row, col);
+        self.selection.set(Some(Selection::new(at, granularity)));
+    }
+
+    // Used by the mouse handling added next.
+    #[allow(dead_code)]
+    pub fn extend_selection(&self, row: usize, col: usize) {
+        let at = self.point_at(row, col);
+        if let Some(mut selection) = self.selection.get() {
+            selection.extend(at);
+            self.selection.set(Some(selection));
+        }
+    }
+
+    // Used by the mouse handling added next.
+    #[allow(dead_code)]
+    pub fn has_selection(&self) -> bool {
+        self.selection.get().is_some()
+    }
+
+    // Used by the mouse handling added next.
+    #[allow(dead_code)]
+    pub fn clear_selection(&self) {
+        self.selection.set(None);
+    }
+
+    /// The selected text, if any is selected.
+    pub fn selection_text(&self) -> Option<String> {
+        let selection = self.selection.get()?;
+        let text = self.lock().grid().selection_text(&selection);
+        (!text.is_empty()).then_some(text)
     }
 
     /// Terminate the child process.

@@ -1,6 +1,7 @@
 //! myTerm: a fast, native, cross-platform terminal emulator.
 
 mod chrome;
+mod clipboard;
 mod icon;
 mod keys;
 mod renderer;
@@ -11,6 +12,7 @@ mod updater;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use clipboard::Clipboard;
 use myterm_core::layout::{Axis, PaneId, Rect};
 use myterm_core::tabs::{Closed, Tabs};
 use myterm_core::update::{UpdateAction, UpdatePrompt, UpdateScreen};
@@ -28,6 +30,10 @@ use winit::window::{Window, WindowId};
 /// Cells a pane grows or shrinks per resize shortcut.
 const RESIZE_COLS: u16 = 2;
 const RESIZE_ROWS: u16 = 1;
+
+/// What one pane looks like this frame: where it is, its screen, its cursor and
+/// whether it has the keyboard.
+type Snapshot = (Rect, Grid, Option<(usize, usize)>, bool);
 
 /// Application state driven by winit's `ApplicationHandler`.
 struct App {
@@ -65,6 +71,7 @@ struct App {
     /// session replaced by a shell switch can be told apart when it ends.
     next_session_id: u64,
     modifiers: ModifiersState,
+    clipboard: Clipboard,
     /// Set when startup failed, so `main` can exit with a non-zero status.
     fatal: bool,
 }
@@ -92,6 +99,7 @@ impl App {
             handoff: None,
             next_session_id: 0,
             modifiers: ModifiersState::default(),
+            clipboard: Clipboard::default(),
             fatal: false,
         }
     }
@@ -544,6 +552,8 @@ impl App {
                 self.tabs.select(index);
             }
             Action::Split(axis) => self.split(axis),
+            Action::Copy => self.copy_selection(),
+            Action::Paste => self.paste(),
             Action::FocusPane(dir) => {
                 if let Some(area) = self.pane_area() {
                     self.tabs.focus_direction(dir, area);
@@ -563,6 +573,35 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+
+    /// Put the selected text of the focused pane on the clipboard.
+    fn copy_selection(&mut self) {
+        let Some(text) = self.focused_terminal().and_then(|t| t.selection_text()) else {
+            return;
+        };
+        if let Err(err) = self.clipboard.set_text(&text) {
+            eprintln!("myterm: could not copy to the clipboard: {err}");
+        }
+    }
+
+    /// Type the clipboard's text into the focused pane.
+    fn paste(&mut self) {
+        let text = match self.clipboard.get_text() {
+            Ok(text) => text,
+            Err(err) => {
+                eprintln!("myterm: could not read the clipboard: {err}");
+                return;
+            }
+        };
+        let bytes = clipboard::paste_bytes(&text);
+        if bytes.is_empty() {
+            return;
+        }
+        if let Some(terminal) = self.focused_terminal() {
+            terminal.typed();
+            terminal.write(&bytes);
+        }
     }
 
     fn request_redraw(&self) {
@@ -640,7 +679,7 @@ impl App {
             let layout = self.tabs.active_layout();
             let focused = self.tabs.focused();
             let rects = layout.rects(area);
-            let snapshots: Vec<(Rect, Grid, (usize, usize), bool)> = rects
+            let snapshots: Vec<Snapshot> = rects
                 .iter()
                 .filter_map(|(pane, rect)| {
                     let (grid, cursor) = self.sessions.get(pane)?.snapshot();
@@ -651,7 +690,7 @@ impl App {
                 .iter()
                 .map(|(rect, grid, cursor, is_focused)| PaneView {
                     grid,
-                    cursor: is_focused.then_some(*cursor),
+                    cursor: is_focused.then_some(*cursor).flatten(),
                     col: usize::from(rect.col),
                     row: usize::from(rect.row),
                 })
@@ -747,7 +786,7 @@ impl App {
             // Holding the keys must not open tab after tab or split again and again.
             let once = matches!(
                 action,
-                Action::NewTab | Action::ClosePane | Action::Split(_)
+                Action::NewTab | Action::ClosePane | Action::Split(_) | Action::Paste
             );
             if !(event.repeat && once) {
                 self.run_action(event_loop, action);
@@ -758,6 +797,7 @@ impl App {
         let text = event.text.as_ref().map(|t| t.as_str());
         if let Some(bytes) = keys::encode(&event.logical_key, text, self.modifiers) {
             if let Some(terminal) = self.focused_terminal() {
+                terminal.typed();
                 terminal.write(&bytes);
             }
         }

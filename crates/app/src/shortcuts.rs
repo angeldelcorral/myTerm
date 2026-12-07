@@ -20,6 +20,10 @@ pub enum Action {
     Split(Axis),
     FocusPane(Direction),
     ResizePane(Direction),
+    /// Copy the selected text to the clipboard.
+    Copy,
+    /// Type the clipboard's text into the focused pane.
+    Paste,
 }
 
 /// The single character a key produced, lowercased.
@@ -76,6 +80,8 @@ pub fn action_for(key: &Key, mods: ModifiersState, mac: bool) -> Option<Action> 
                 ('w', false) => Some(Action::ClosePane),
                 ('d', false) => Some(Action::Split(Axis::SideBySide)),
                 ('d', true) => Some(Action::Split(Axis::Stacked)),
+                ('c', false) => Some(Action::Copy),
+                ('v', false) => Some(Action::Paste),
                 (']' | '}', true) => Some(Action::NextTab),
                 ('[' | '{', true) => Some(Action::PreviousTab),
                 (_, false) => tab_digit(key),
@@ -100,6 +106,8 @@ pub fn action_for(key: &Key, mods: ModifiersState, mac: bool) -> Option<Action> 
                 'w' => Some(Action::ClosePane),
                 'd' => Some(Action::Split(Axis::SideBySide)),
                 'e' => Some(Action::Split(Axis::Stacked)),
+                'c' => Some(Action::Copy),
+                'v' => Some(Action::Paste),
                 _ => None,
             }
         }
@@ -285,5 +293,18 @@ mod tests {
         // Windows reports AltGr as Ctrl+Alt: a digit typed that way is text.
         assert_eq!(go(ch("1"), CTRL | ALT, false), None);
         assert_eq!(go(ch("2"), CTRL | ALT | SHIFT, false), None);
+    }
+
+    #[test]
+    fn copy_and_paste_use_ctrl_shift_off_mac_and_cmd_on_mac() {
+        let ctrl_shift = CTRL | SHIFT;
+        assert_eq!(go(ch("C"), ctrl_shift, false), Some(Action::Copy));
+        assert_eq!(go(ch("V"), ctrl_shift, false), Some(Action::Paste));
+        assert_eq!(go(ch("c"), SUPER, true), Some(Action::Copy));
+        assert_eq!(go(ch("v"), SUPER, true), Some(Action::Paste));
+        // Plain Ctrl+C and Ctrl+V still reach the program (interrupt, quote).
+        assert_eq!(go(ch("c"), CTRL, false), None);
+        assert_eq!(go(ch("v"), CTRL, false), None);
+        assert_eq!(go(ch("c"), ModifiersState::empty(), false), None);
     }
 }

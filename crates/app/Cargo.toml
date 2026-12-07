@@ -13,6 +13,7 @@ name = "myterm"
 path = "src/main.rs"
 
 [dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 glyphon = "0.12.0"
 myterm-core = { path = "../core" }
 myterm-update = { path = "../update" }

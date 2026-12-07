@@ -3,6 +3,7 @@
 mod icon;
 mod keys;
 mod renderer;
+mod shortcuts;
 mod terminal;
 
 use std::sync::Arc;

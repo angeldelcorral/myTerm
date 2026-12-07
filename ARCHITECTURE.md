@@ -18,11 +18,30 @@ This document explains how myTerm is put together and why.
 | Crate | Kind | Responsibility |
 |-------|------|----------------|
 | `myterm-core` | library | VT/ANSI parsing, screen grid, scrollback, PTY session, config, pane layout and tabs |
-| `myterm-installer` | binary + library | install planner, embedded payload, text and TUI front ends |
+| `myterm-update` | library | release lookup, throttle and skip state, verified installer download, hand-over to the installer; the network sits behind a trait so tests use a fake |
+| `myterm-installer` | binary + library | install planner, embedded payload, text and TUI front ends; `--after-exit`/`--launch` for updates |
 | `myterm` | binary | window, GPU surface, text rendering, input handling |
 
 `myterm-core` has no GUI or GPU dependency. It is the crate that gets unit
 tested and that any future frontend (TUI, web, mobile) could reuse.
+
+## Updating
+
+The pure parts (version comparison, release notes as plain text, the update
+screen as a state machine) live in `myterm-core::update`. `myterm-update` does
+the I/O behind an `Http` trait. The app starts a check on a thread, shows the
+screen, downloads on another thread and then hands over: it starts the installer
+with a pipe on its standard input and keeps the write end until it exits. The
+installer (`--after-exit`) waits for that pipe to close, which is the moment
+myTerm is gone, so no process ids are polled and it works the same on every OS.
+
+Trust is narrow on purpose. Downloads must be HTTPS URLs under this project's
+release path; the installer is only run after its SHA-256 matches the checksum
+file of the same release; the only way to point updates elsewhere is
+`MYTERM_UPDATE_SOURCE`, which is honoured only for `http://127.0.0.1:<port>` and
+`http://localhost:<port>` (used by the tests). A checksum published next to the
+installer protects against corruption and a tampered mirror, not against someone
+who controls the GitHub release itself; there is no separate signature yet.
 
 ## Data flow
 

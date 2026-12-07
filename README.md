@@ -158,6 +158,9 @@ width = 1024
 height = 640
 title = "myTerm"
 
+[update]
+check = true   # false: never look for updates on your own
+
 [theme]
 foreground = "#d8dee9"
 background = "#1e1e2e"
@@ -200,6 +203,21 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   to restart the focused pane with another shell. The choice is saved as `shell` in
   `config.toml` (other keys and comments are preserved), so it applies on the
   next launch too.
+
+- Updates in place. At startup (at most once a day, in the background) myTerm
+  asks GitHub whether a newer release exists and, if so, shows an update screen
+  with the release notes: `Enter` update now, `S` skip this version, `L` later.
+  Choosing to update asks you to close myTerm, downloads the installer for your
+  system, checks its SHA-256 against the checksum published with the release,
+  closes myTerm, and the installer replaces the files and starts myTerm again.
+  `Ctrl+Shift+U` checks right away, ignoring the daily limit and any skipped
+  version. Only copies put there by the myTerm installer update in place; for
+  any other copy (a distro package, a `cargo` build) the screen shows the release
+  page instead. Turn the background check off with `[update] check = false` or
+  `MYTERM_NO_UPDATE_CHECK=1`; nothing is ever downloaded without your
+  confirmation. The installer keeps the binary it replaces next to the new one
+  as a `*.myterm-backup` file, so a bad update can be undone by hand. The skipped version and the
+  time of the last check are kept in `update/state.json` beside `config.toml`.
 
 - Tabs and split panes, all from the keyboard. Each tab and each pane runs its
   own shell. The tab bar appears only when there is more than one tab, so a

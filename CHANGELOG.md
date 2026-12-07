@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In-place updates: a background check (at most daily) against the project's
+  GitHub releases shows an update screen with the release notes and the choices
+  Update now, Skip this version and Later; updating asks to close myTerm, then
+  the verified installer (SHA-256) replaces the files and starts myTerm again.
+  `Ctrl+Shift+U` checks on demand; `[update] check = false` or
+  `MYTERM_NO_UPDATE_CHECK=1` turns the background check off. The installer gained
+  `--after-exit` and `--launch` for this hand-over.
 - Tabs and split panes with keyboard shortcuts (Cmd on macOS, Ctrl+Shift
   elsewhere): new and close tab, next and previous tab, tab by number, split
   side by side or stacked, move focus and resize between panes. The tab bar

@@ -361,8 +361,9 @@ impl Grid {
     }
 
     /// Set the scroll region from 1-based margins as `CSI t ; b r` gives them
-    /// (0 means the default: the first and last row). Margins that do not leave
-    /// at least two rows restore the whole screen. The cursor goes home.
+    /// (0 means the default: the first and last row), and send the cursor home.
+    /// Without margins the whole screen scrolls; margins that do not leave at
+    /// least two rows are ignored, as xterm does.
     pub fn set_scroll_region(&mut self, top: usize, bottom: usize) {
         let first = top.max(1) - 1;
         let last = if bottom == 0 {
@@ -370,11 +371,13 @@ impl Grid {
         } else {
             bottom.min(self.rows)
         } - 1;
-        if first < last {
+        if top == 0 && bottom == 0 {
+            self.reset_scroll_region();
+        } else if first < last {
             self.region_top = first;
             self.region_bottom = last;
         } else {
-            self.reset_scroll_region();
+            return;
         }
         self.cursor_row = 0;
         self.cursor_col = 0;
@@ -587,10 +590,21 @@ impl Grid {
         for line in hidden.screen.iter_mut() {
             line.resize(cols, Cell::default());
         }
+        // Same rules as a normal shrink: blank lines below the saved cursor go
+        // first, then lines leave from the top and the cursor follows its line.
+        let blank = vec![Cell::default(); cols];
+        let mut cursor_row = self.saved_cursor.0;
         while hidden.screen.len() > rows {
+            let last = hidden.screen.len() - 1;
+            if last > cursor_row && hidden.screen[last] == blank {
+                hidden.screen.pop();
+                continue;
+            }
             let line = hidden.screen.remove(0);
+            cursor_row = cursor_row.saturating_sub(1);
             self.push_scrollback(line);
         }
+        self.saved_cursor.0 = cursor_row;
         while hidden.screen.len() < rows {
             hidden.screen.push(vec![Cell::default(); cols]);
         }

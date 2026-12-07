@@ -29,6 +29,8 @@ Branch: `feat/vt-modes` (stacked on `feat/mouse`, which it needs for the wheel a
 - **Seen, not fixed (out of scope):** Neovim reports `E1568: Terminal did not respond to DSR request for 'background'` because device queries (`CSI c`, `CSI 6n`, OSC 11) get no answer. Added to the README roadmap.
 - Not exercised in the real window: the app glue (keys in application mode, bracketed paste wrapping, wheel as arrows, cursor hiding); its pure parts (`keys::encode`, `clipboard::bracket`, `pointer::wheel_arrows`) have tests.
 
+- Independent verifier (sonnet, read-only; 3000-seed fuzz in a scratch worktree, no panic, `abs_row`/`line_at` invariants held): S1-S6 PASS. Two findings fixed with tests: the hidden main screen's saved cursor did not follow its line when shrinking on the alternate screen (now same rules as a normal shrink), and invalid DECSTBM margins are now ignored like xterm instead of resetting the region and homing the cursor. Left as is: `ESC c` also resets the mouse modes (arguably correct), and a selection made on the alternate screen can drift after a resize (very low).
+
 ## Log
 
 - L1 (2026-12-07) — "continua con el trabajo" → asked which of two paths; answer "1" (alternate screen and missing modes).

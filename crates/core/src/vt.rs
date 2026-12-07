@@ -707,20 +707,50 @@ mod hardening_tests {
     }
 
     #[test]
-    fn setting_margins_homes_the_cursor_and_bad_margins_reset_them() {
+    fn setting_margins_homes_the_cursor_and_bad_margins_are_ignored() {
         let mut p = VtParser::new(6, 5, 0);
         p.feed(b"\x1b[3;3Hx\x1b[2;4r");
         assert_eq!(p.grid().cursor(), (0, 0));
-        // top >= bottom restores the whole screen.
-        p.feed(b"\x1b[4;2r\x1b[5;1H\n\n");
-        assert_eq!(p.grid().cursor(), (4, 0));
-        // `CSI r` alone also means the whole screen.
-        p.feed(b"\x1b[2;4r\x1b[r\x1b[1;1Hq\x1b[5;1H\n");
+        // top >= bottom changes nothing: not the region and not the cursor.
+        p.feed(b"\x1b[3;3H\x1b[4;2r");
+        assert_eq!(p.grid().cursor(), (2, 2));
+        p.feed(b"\x1b[4;1H\n");
+        assert_eq!(p.grid().cursor(), (3, 0), "the 2-4 region is still set");
+        // `CSI r` alone restores the whole screen.
+        p.feed(b"\x1b[r\x1b[1;1Hq\x1b[5;1H\n");
         assert_eq!(
             p.grid().cell(0, 0).ch,
             ' ',
             "a full-screen scroll moved the first line out"
         );
+    }
+
+    #[test]
+    fn a_one_row_screen_keeps_its_cursor_when_margins_are_refused() {
+        let mut p = VtParser::new(6, 1, 0);
+        p.feed(b"ab\x1b[2;2r");
+        assert_eq!(p.grid().cursor(), (0, 2));
+    }
+
+    #[test]
+    fn the_cursor_follows_its_line_when_the_hidden_main_screen_shrinks() {
+        let mut p = VtParser::new(8, 5, 10);
+        p.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+        p.feed(b"\x1b[?1049h");
+        p.grid_mut().resize(8, 3);
+        p.feed(b"\x1b[?1049l");
+        assert_eq!(screen_text(&p), vec!["three", "four", "five"]);
+        assert_eq!(p.grid().cursor().0, 2, "the cursor is still on \"five\"");
+    }
+
+    #[test]
+    fn blank_lines_below_the_cursor_leave_first_when_the_hidden_screen_shrinks() {
+        let mut p = VtParser::new(8, 6, 10);
+        p.feed(b"one\r\ntwo\x1b[?1049h");
+        p.grid_mut().resize(8, 3);
+        p.feed(b"\x1b[?1049l");
+        assert_eq!(screen_text(&p), vec!["one", "two", ""]);
+        assert_eq!(p.grid().scrollback_len(), 0);
     }
 
     #[test]

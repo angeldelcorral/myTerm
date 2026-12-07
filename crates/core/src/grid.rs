@@ -21,6 +21,10 @@ pub struct Grid {
     /// Current SGR attributes applied to printed characters.
     pub attrs: Attrs,
     saved_cursor: (usize, usize, Attrs),
+    /// Scroll region: first and last row (inclusive) that scroll. The whole
+    /// screen unless a program set margins with `CSI t ; b r`.
+    region_top: usize,
+    region_bottom: usize,
 }
 
 impl Grid {
@@ -40,6 +44,8 @@ impl Grid {
             cursor_col: 0,
             attrs: Attrs::default(),
             saved_cursor: (0, 0, Attrs::default()),
+            region_top: 0,
+            region_bottom: rows - 1,
         }
     }
 
@@ -106,6 +112,8 @@ impl Grid {
             cursor_col: self.cursor_col,
             attrs: self.attrs,
             saved_cursor: self.saved_cursor,
+            region_top: self.region_top,
+            region_bottom: self.region_bottom,
         }
     }
 
@@ -161,6 +169,8 @@ impl Grid {
             cursor_col: self.cursor_col,
             attrs: self.attrs,
             saved_cursor: self.saved_cursor,
+            region_top: self.region_top,
+            region_bottom: self.region_bottom,
         };
         (grid, cursor)
     }
@@ -222,10 +232,9 @@ impl Grid {
 
     /// Move down one line, scrolling if at the bottom. Keeps the column.
     pub fn line_feed(&mut self) {
-        if self.cursor_row + 1 >= self.rows {
+        if self.cursor_row == self.region_bottom {
             self.scroll_up(1);
-            self.cursor_row = self.rows - 1;
-        } else {
+        } else if self.cursor_row + 1 < self.rows {
             self.cursor_row += 1;
         }
     }
@@ -237,9 +246,9 @@ impl Grid {
     }
 
     pub fn reverse_index(&mut self) {
-        if self.cursor_row == 0 {
+        if self.cursor_row == self.region_top {
             self.scroll_down(1);
-        } else {
+        } else if self.cursor_row > 0 {
             self.cursor_row -= 1;
         }
     }
@@ -296,20 +305,59 @@ impl Grid {
 
     // ---- scrolling ----
 
+    /// True when no margins are set, so the whole screen scrolls.
+    fn region_is_full(&self) -> bool {
+        self.region_top == 0 && self.region_bottom + 1 == self.rows
+    }
+
+    /// Set the scroll region from 1-based margins as `CSI t ; b r` gives them
+    /// (0 means the default: the first and last row). Margins that do not leave
+    /// at least two rows restore the whole screen. The cursor goes home.
+    pub fn set_scroll_region(&mut self, top: usize, bottom: usize) {
+        let first = top.max(1) - 1;
+        let last = if bottom == 0 {
+            self.rows
+        } else {
+            bottom.min(self.rows)
+        } - 1;
+        if first < last {
+            self.region_top = first;
+            self.region_bottom = last;
+        } else {
+            self.reset_scroll_region();
+        }
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+    }
+
+    fn reset_scroll_region(&mut self) {
+        self.region_top = 0;
+        self.region_bottom = self.rows - 1;
+    }
+
+    /// Scroll the region up: its top line leaves and a blank one appears at
+    /// the bottom. Only a full-screen scroll feeds the history.
     pub fn scroll_up(&mut self, n: usize) {
-        let n = n.max(1).min(self.rows);
+        let height = self.region_bottom - self.region_top + 1;
+        let n = n.max(1).min(height);
+        let full = self.region_is_full();
         for _ in 0..n {
-            let line = self.screen.remove(0);
-            self.push_scrollback(line);
-            self.screen.push(self.blank_line());
+            let line = self.screen.remove(self.region_top);
+            if full {
+                self.push_scrollback(line);
+            }
+            let blank = self.blank_line();
+            self.screen.insert(self.region_bottom, blank);
         }
     }
 
     pub fn scroll_down(&mut self, n: usize) {
-        let n = n.max(1).min(self.rows);
+        let height = self.region_bottom - self.region_top + 1;
+        let n = n.max(1).min(height);
         for _ in 0..n {
-            self.screen.pop();
-            self.screen.insert(0, self.blank_line());
+            self.screen.remove(self.region_bottom);
+            let blank = self.blank_line();
+            self.screen.insert(self.region_top, blank);
         }
     }
 
@@ -401,21 +449,31 @@ impl Grid {
         }
     }
 
+    /// Insert blank lines at the cursor, pushing the ones below towards the end
+    /// of the scroll region. Does nothing with the cursor outside the region.
     pub fn insert_lines(&mut self, n: usize) {
-        let n = n.clamp(1, self.rows - self.cursor_row);
-        for _ in 0..n {
-            self.screen.insert(self.cursor_row, self.blank_line());
+        if self.cursor_row < self.region_top || self.cursor_row > self.region_bottom {
+            return;
         }
-        self.screen.truncate(self.rows);
+        let n = n.clamp(1, self.region_bottom - self.cursor_row + 1);
+        for _ in 0..n {
+            self.screen.remove(self.region_bottom);
+            let blank = self.blank_line();
+            self.screen.insert(self.cursor_row, blank);
+        }
     }
 
+    /// Delete lines at the cursor, pulling the ones below up and leaving blank
+    /// lines at the end of the scroll region.
     pub fn delete_lines(&mut self, n: usize) {
-        let n = n.clamp(1, self.rows - self.cursor_row);
+        if self.cursor_row < self.region_top || self.cursor_row > self.region_bottom {
+            return;
+        }
+        let n = n.clamp(1, self.region_bottom - self.cursor_row + 1);
         for _ in 0..n {
-            if self.cursor_row < self.screen.len() {
-                self.screen.remove(self.cursor_row);
-                self.screen.push(self.blank_line());
-            }
+            self.screen.remove(self.cursor_row);
+            let blank = self.blank_line();
+            self.screen.insert(self.region_bottom, blank);
         }
     }
 
@@ -430,6 +488,7 @@ impl Grid {
         self.cursor_col = 0;
         self.attrs = Attrs::default();
         self.saved_cursor = (0, 0, Attrs::default());
+        self.reset_scroll_region();
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -460,6 +519,7 @@ impl Grid {
 
         self.cols = cols;
         self.rows = rows;
+        self.reset_scroll_region();
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
     }

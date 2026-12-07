@@ -267,8 +267,12 @@ impl VtParser {
             'X' => self.grid.erase_chars(count(0)),
             'S' => self.grid.scroll_up(count(0)),
             'T' => self.grid.scroll_down(count(0)),
-            // Modes, device reports, scroll regions and tab stops are TODO.
-            'h' | 'l' | 'n' | 'c' | 'r' | 'g' => {}
+            'r' => {
+                let margin = |i: usize| params.get(i).copied().unwrap_or(0) as usize;
+                self.grid.set_scroll_region(margin(0), margin(1));
+            }
+            // Ansi modes, device reports and tab stops are TODO.
+            'h' | 'l' | 'n' | 'c' | 'g' => {}
             _ => {}
         }
     }
@@ -621,5 +625,100 @@ mod hardening_tests {
         assert_eq!(p.grid().cell(0, 0).ch, 'a');
         assert_eq!(p.grid().cell(0, 2).ch, 'c');
         assert!(!p.mouse_modes().active());
+    }
+
+    fn screen_text(p: &VtParser) -> Vec<String> {
+        (0..p.grid().rows())
+            .map(|r| {
+                (0..p.grid().cols())
+                    .map(|c| p.grid().cell(r, c).ch)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_scroll_region_scrolls_only_its_rows() {
+        let mut p = VtParser::new(6, 5, 10);
+        // Rows 1..5, then margins on rows 2-4 (1-based), cursor on the last margin row.
+        p.feed(b"\x1b[1;1Hone\x1b[2;1Htwo\x1b[3;1Hthree\x1b[4;1Hfour\x1b[5;1Hfive");
+        p.feed(b"\x1b[2;4r\x1b[4;1H\n");
+        assert_eq!(
+            screen_text(&p),
+            vec!["one", "three", "four", "", "five"],
+            "rows outside the region stay, rows inside move up"
+        );
+        assert_eq!(
+            p.grid().scrollback_len(),
+            0,
+            "a partial region adds no history"
+        );
+        assert_eq!(
+            p.grid().cursor(),
+            (3, 0),
+            "the cursor stays on the last margin row"
+        );
+    }
+
+    #[test]
+    fn reverse_index_scrolls_down_at_the_top_margin() {
+        let mut p = VtParser::new(6, 4, 0);
+        p.feed(b"\x1b[1;1Ha\x1b[2;1Hb\x1b[3;1Hc\x1b[4;1Hd\x1b[2;3r\x1b[2;1H\x1bM");
+        assert_eq!(screen_text(&p), vec!["a", "", "b", "d"]);
+    }
+
+    #[test]
+    fn setting_margins_homes_the_cursor_and_bad_margins_reset_them() {
+        let mut p = VtParser::new(6, 5, 0);
+        p.feed(b"\x1b[3;3Hx\x1b[2;4r");
+        assert_eq!(p.grid().cursor(), (0, 0));
+        // top >= bottom restores the whole screen.
+        p.feed(b"\x1b[4;2r\x1b[5;1H\n\n");
+        assert_eq!(p.grid().cursor(), (4, 0));
+        // `CSI r` alone also means the whole screen.
+        p.feed(b"\x1b[2;4r\x1b[r\x1b[1;1Hq\x1b[5;1H\n");
+        assert_eq!(
+            p.grid().cell(0, 0).ch,
+            ' ',
+            "a full-screen scroll moved the first line out"
+        );
+    }
+
+    #[test]
+    fn insert_and_delete_lines_stay_inside_the_region() {
+        let mut p = VtParser::new(6, 5, 0);
+        p.feed(b"\x1b[1;1Ha\x1b[2;1Hb\x1b[3;1Hc\x1b[4;1Hd\x1b[5;1He\x1b[2;4r");
+        p.feed(b"\x1b[2;1H\x1b[L");
+        assert_eq!(screen_text(&p), vec!["a", "", "b", "c", "e"]);
+        p.feed(b"\x1b[M");
+        assert_eq!(screen_text(&p), vec!["a", "b", "c", "", "e"]);
+        // With the cursor outside the region both do nothing.
+        p.feed(b"\x1b[5;1H\x1b[L\x1b[M");
+        assert_eq!(screen_text(&p), vec!["a", "b", "c", "", "e"]);
+    }
+
+    #[test]
+    fn full_screen_scrolling_is_what_it_was() {
+        let mut p = VtParser::new(4, 3, 10);
+        p.feed(b"1\r\n2\r\n3\r\n4");
+        assert_eq!(screen_text(&p), vec!["2", "3", "4"]);
+        assert_eq!(p.grid().scrollback_len(), 1);
+        p.feed(b"\x1b[1;1H\x1bM");
+        assert_eq!(screen_text(&p), vec!["", "2", "3"]);
+    }
+
+    #[test]
+    fn resizing_drops_the_margins() {
+        let mut p = VtParser::new(6, 5, 10);
+        p.feed(b"\x1b[2;4r");
+        p.grid_mut().resize(6, 8);
+        p.feed(b"\x1b[8;1H\n");
+        assert_eq!(
+            p.grid().scrollback_len(),
+            1,
+            "the whole screen scrolls again"
+        );
     }
 }

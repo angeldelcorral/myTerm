@@ -58,7 +58,7 @@ pub fn launch(env: &Env) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Cursor, Write};
+    use std::io::Cursor;
 
     use super::*;
 
@@ -156,6 +156,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn launching_runs_the_installed_binary_and_does_not_wait_for_it() {
+        use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("myterm-launch-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

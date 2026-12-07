@@ -12,6 +12,7 @@ pub mod picker;
 pub mod pty;
 pub mod setup;
 pub mod tabs;
+pub mod update;
 pub mod vt;
 pub mod welcome;
 

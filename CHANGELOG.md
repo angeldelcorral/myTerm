@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Tabs are twice as wide, as in a browser or opencode, and labels can be longer.
+- The focused pane has a thicker outline with a soft band inside it, and the
+  other panes are much darker and dimmer.
 
 ## [0.4.3] - 2026-12-07
 

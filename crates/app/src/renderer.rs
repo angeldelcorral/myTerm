@@ -122,10 +122,13 @@ pub enum Focus {
 
 /// Outline of the active pane when there are several.
 const FOCUS_BORDER: Rgb = (0x89, 0xb4, 0xfa);
+/// How far the soft band inside the outline moves from the background toward
+/// the outline's color.
+const FOCUS_GLOW: f32 = 0.3;
 /// How far an inactive pane's background moves toward black.
-const INACTIVE_DARKEN: f32 = 0.35;
+const INACTIVE_DARKEN: f32 = 0.6;
 /// How far an inactive pane's text moves toward its background.
-const INACTIVE_FADE: f32 = 0.35;
+const INACTIVE_FADE: f32 = 0.55;
 
 /// `a` moved `t` (0 to 1) of the way toward `b`, channel by channel.
 pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -372,14 +375,19 @@ impl Renderer {
                     mix(self.theme.background, (0, 0, 0), INACTIVE_DARKEN),
                 )),
                 Focus::Active => {
-                    let t = (cell_width / 4.0).max(2.0);
-                    for (l, tp, w, h) in [
-                        (pane_left, pane_top, pane_width, t),
-                        (pane_left, pane_top + pane_height - t, pane_width, t),
-                        (pane_left, pane_top, t, pane_height),
-                        (pane_left + pane_width - t, pane_top, t, pane_height),
-                    ] {
-                        boxes.push((l, tp, w, h, FOCUS_BORDER));
+                    let t = (cell_width / 2.0).max(3.0);
+                    let glow = mix(self.theme.background, FOCUS_BORDER, FOCUS_GLOW);
+                    // A solid outline with a softer band just inside it.
+                    for (inset, color) in [(0.0, FOCUS_BORDER), (t, glow)] {
+                        let (w, h) = (pane_width - 2.0 * inset, pane_height - 2.0 * inset);
+                        for (l, tp, bw, bh) in [
+                            (pane_left + inset, pane_top + inset, w, t),
+                            (pane_left + inset, pane_top + pane_height - inset - t, w, t),
+                            (pane_left + inset, pane_top + inset, t, h),
+                            (pane_left + pane_width - inset - t, pane_top + inset, t, h),
+                        ] {
+                            boxes.push((l, tp, bw, bh, color));
+                        }
                     }
                 }
             }

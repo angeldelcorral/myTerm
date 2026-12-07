@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-07
+
 ### Changed
 
 - The update screen asks "Update now?" and accepts `Y` or `Enter` for yes and

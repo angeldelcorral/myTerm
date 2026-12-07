@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reporting (modes 1000, 1002, 1003 and 1006) receive clicks, drags and the
   wheel, and `Shift` selects text anyway. Adds the `arboard` dependency for the
   system clipboard.
+- Full-screen programs: the alternate screen (modes 47, 1047, 1049), scroll
+  regions (DECSTBM), bracketed paste, application cursor keys and cursor
+  visibility. The wheel sends arrow keys on the alternate screen when the
+  program did not ask for the mouse. Checked by running `less`, `nvim` and
+  `tmux` in a PTY through the parser.
 
 ## [0.3.0] - 2026-12-07
 

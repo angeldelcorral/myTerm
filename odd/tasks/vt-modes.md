@@ -19,7 +19,15 @@ Branch: `feat/vt-modes` (stacked on `feat/mouse`, which it needs for the wheel a
 - [x] T2 — core: alternate screen + modes 47/1047/1049 (S3)
 - [x] T3 — core: bracketed paste, application cursor keys and cursor visibility modes (S4)
 - [x] T4 — app: keys, paste wrapping, cursor visibility, wheel as arrows, selection/view reset on a screen switch (S4, S5)
-- [ ] T5 — docs, differential check against the base commit, run real programs through the parser (S6)
+- [x] T5 — docs, differential check against the base commit, run real programs through the parser (S6)
+
+## Evidence
+
+- `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` clean after each task. Commits: T1 `f6b61a2`, T2 `5a08b1f`, T3 and T4 next in `git log`.
+- **Differential (S6, Risk item 3):** 400 seeded random streams (text, cursor moves, erase, IL/DL, `ESC M/D/E/7/8`, `CSI S/T`, SGR, OSC, `?25`, plus resizes) fed to the base commit `c8147fc` (a `git worktree` in `mktemp -d`) and to HEAD: screens, cursor and history were byte-identical (3697 lines). The scratch test was not committed.
+- **Real programs through the parser** (PTY, `TERM=xterm-256color`, isolated HOME, scratch test deleted): `less` entered the alternate screen with app-cursor mode, paged with space, and `q` restored "before-less / after-less"; `nvim` showed the file, `5j` and `Ctrl-F` moved, `:q` restored the main screen, and it enabled bracketed paste and mouse 1002+1006; `tmux` drew its status line, split into two panes, accepted typing, and detach restored the main screen.
+- **Seen, not fixed (out of scope):** Neovim reports `E1568: Terminal did not respond to DSR request for 'background'` because device queries (`CSI c`, `CSI 6n`, OSC 11) get no answer. Added to the README roadmap.
+- Not exercised in the real window: the app glue (keys in application mode, bracketed paste wrapping, wheel as arrows, cursor hiding); its pure parts (`keys::encode`, `clipboard::bracket`, `pointer::wheel_arrows`) have tests.
 
 ## Log
 

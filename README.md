@@ -265,15 +265,21 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   - Programs that ask for the mouse (`CSI ? 1000`, `1002` or `1003`, with `1006`
     for SGR) receive clicks, drags and the wheel instead. Hold `Shift` to select
     text anyway.
-  - Limits: wrapped lines copy with a line break at each row end, and there is no
-    alternate screen yet, so the wheel does not turn into arrow keys in a pager.
+  - On the alternate screen (vim, less, tmux), when the program did not ask for
+    the mouse, the wheel sends Up/Down arrow keys instead of scrolling history.
+  - Limits: wrapped lines copy with a line break at each row end.
+
+- Full-screen programs: the alternate screen (`CSI ? 1049`, `1047`, `47`) and
+  scroll regions (`CSI t ; b r`) are supported, so vim, less and tmux draw and
+  restore the screen as they should. Bracketed paste (`? 2004`), application
+  cursor keys (`? 1`) and cursor visibility (`? 25`) are honored too.
 
 ## Roadmap
 
 Planned, not yet implemented:
 
-- Alternate screen, mouse reporting and bracketed paste.
-- Text selection, copy/paste and scrollback navigation.
+- Answers to terminal queries (device attributes, cursor position, colors): a
+  program that asks, such as Neovim for the background color, gets no reply.
 - **Automatic prompt activation.** After installing oh-my-posh or oh-my-zsh you
   still add the init line to your shell profile yourself; the menu tells you
   which one.

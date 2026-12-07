@@ -284,7 +284,7 @@ impl UpdatePrompt {
                         plain,
                     );
                 }
-                footer(&mut grid, "Enter  Close and update    Esc  Back");
+                footer(&mut grid, "Y/Enter  Close and update    N/Esc  Back");
             }
             UpdateScreen::Downloading => {
                 write_line(
@@ -304,7 +304,7 @@ impl UpdatePrompt {
                 write_line(&mut grid, 0, "Update failed", title);
                 let next = write_wrapped(&mut grid, 2, message, plain);
                 write_wrapped(&mut grid, next + 1, "Nothing was changed.", plain);
-                footer(&mut grid, "Enter  Try again    Esc  Close");
+                footer(&mut grid, "Y/Enter  Try again    N/Esc  Close");
             }
             UpdateScreen::UpToDate(current) => {
                 write_line(&mut grid, 0, "myTerm is up to date", title);
@@ -385,9 +385,9 @@ impl UpdatePrompt {
             write_line(grid, rows - 2, "Up/Down  scroll the notes", dim);
         }
         let keys = if offer.installable {
-            "Enter  Update now    S  Skip this version    L  Later"
+            "Update now?  Y/Enter Yes   N/Esc No   S  Skip this version"
         } else {
-            "S  Skip this version    L  Later    Esc  Close"
+            "S  Skip this version    N/Esc  Close"
         };
         write_line(grid, rows - 1, keys, dim);
     }
@@ -650,9 +650,11 @@ mod tests {
             t.contains("Tabs and splits") && t.contains("fewer bugs"),
             "{t}"
         );
-        assert!(t.contains("Enter") && t.contains("Update now"), "{t}");
+        assert!(
+            t.contains("Update now?") && t.contains("Y/Enter") && t.contains("N/Esc"),
+            "{t}"
+        );
         assert!(t.contains("S") && t.contains("Skip this version"), "{t}");
-        assert!(t.contains("Later"), "{t}");
     }
 
     #[test]

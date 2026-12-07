@@ -2,6 +2,7 @@
 
 use crate::cell::{Attrs, Color};
 use crate::grid::Grid;
+use crate::modes::TermModes;
 use crate::mouse::MouseModes;
 
 /// Most parameters kept for one CSI sequence; extras are ignored. xterm keeps 16,
@@ -33,6 +34,7 @@ pub struct VtParser {
     utf8_len: usize,
     osc: Vec<u8>,
     mouse: MouseModes,
+    modes: TermModes,
     /// Number of BEL characters seen (useful for notifications).
     pub bell_count: u64,
 }
@@ -52,6 +54,7 @@ impl VtParser {
             utf8_len: 0,
             osc: Vec::new(),
             mouse: MouseModes::default(),
+            modes: TermModes::default(),
             bell_count: 0,
         }
     }
@@ -62,6 +65,11 @@ impl VtParser {
 
     pub fn grid_mut(&mut self) -> &mut Grid {
         &mut self.grid
+    }
+
+    /// The other modes the running program asked for.
+    pub fn modes(&self) -> TermModes {
+        self.modes
     }
 
     /// The mouse reporting the running program asked for.
@@ -176,6 +184,8 @@ impl VtParser {
             }
             b'c' => {
                 self.grid.reset();
+                self.modes = TermModes::default();
+                self.mouse = MouseModes::default();
                 self.state = State::Ground;
             }
             b'(' | b')' | b'*' | b'+' | b'-' | b'/' | b'#' => self.state = State::Charset,
@@ -296,7 +306,11 @@ impl VtParser {
             47 | 1047 => {
                 self.grid.leave_alt();
             }
-            _ => self.mouse.set(mode, on),
+            _ => {
+                if !self.modes.set(mode, on) {
+                    self.mouse.set(mode, on);
+                }
+            }
         }
     }
 
@@ -826,5 +840,27 @@ mod hardening_tests {
         p.feed(b"x\x1b[?1049hy\x1bc");
         assert!(!p.grid().is_alt());
         assert_eq!(screen_text(&p), vec!["", ""]);
+    }
+
+    #[test]
+    fn terminal_modes_follow_decset_and_reset_with_ris() {
+        let mut p = VtParser::new(8, 2, 0);
+        assert!(p.modes().cursor_visible);
+        p.feed(b"\x1b[?25l\x1b[?2004h\x1b[?1h\x1b[?1000h");
+        let m = p.modes();
+        assert!(!m.cursor_visible && m.bracketed_paste && m.app_cursor_keys);
+        assert!(p.mouse_modes().active());
+        p.feed(b"\x1bc");
+        assert_eq!(p.modes(), TermModes::default());
+        assert!(!p.mouse_modes().active());
+    }
+
+    #[test]
+    fn a_mode_sequence_with_several_modes_sets_each() {
+        let mut p = VtParser::new(8, 2, 0);
+        p.feed(b"\x1b[?1;2004;25l");
+        assert!(!p.modes().cursor_visible);
+        p.feed(b"\x1b[?1;2004h");
+        assert!(p.modes().app_cursor_keys && p.modes().bracketed_paste);
     }
 }

@@ -20,7 +20,7 @@ use myterm_core::layout::{Axis, PaneId, Rect};
 use myterm_core::tabs::{Closed, Tabs};
 use myterm_core::update::{UpdateAction, UpdatePrompt, UpdateScreen};
 use myterm_core::{command_line, Config, Grid, SetupAction, SetupMenu, ShellPicker};
-use renderer::{grid_size, PaneView, Renderer, Theme};
+use renderer::{grid_size, Focus, PaneView, Renderer, Theme};
 use shortcuts::Action;
 use terminal::{Terminal, UserEvent};
 use winit::application::ApplicationHandler;
@@ -456,7 +456,7 @@ impl App {
     /// shown.
     fn pane_area(&self) -> Option<Rect> {
         let (cols, rows) = self.cells()?;
-        let bar = 1;
+        let bar = chrome::BAR_ROWS;
         Some(Rect {
             col: 0,
             row: bar,
@@ -697,6 +697,7 @@ impl App {
                     cursor: None,
                     col: 0,
                     row: 0,
+                    focus: Focus::Only,
                 }],
                 &[],
             )
@@ -714,6 +715,7 @@ impl App {
                     Some((*rect, grid, cursor, Some(*pane) == focused))
                 })
                 .collect();
+            let several = snapshots.len() > 1;
             let views: Vec<PaneView<'_>> = snapshots
                 .iter()
                 .map(|(rect, grid, cursor, is_focused)| PaneView {
@@ -721,6 +723,11 @@ impl App {
                     cursor: is_focused.then_some(*cursor).flatten(),
                     col: usize::from(rect.col),
                     row: usize::from(rect.row),
+                    focus: match (several, is_focused) {
+                        (false, _) => Focus::Only,
+                        (true, true) => Focus::Active,
+                        (true, false) => Focus::Inactive,
+                    },
                 })
                 .collect();
 

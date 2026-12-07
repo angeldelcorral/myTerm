@@ -106,6 +106,31 @@ pub struct PaneView<'a> {
     /// Top-left corner, in window cells.
     pub col: usize,
     pub row: usize,
+    pub focus: Focus,
+}
+
+/// How a pane stands out from the others in its tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// The only pane: drawn plainly.
+    Only,
+    /// The pane that gets the keyboard: outlined.
+    Active,
+    /// Another pane: dimmer, with a darker background.
+    Inactive,
+}
+
+/// Outline of the active pane when there are several.
+const FOCUS_BORDER: Rgb = (0x89, 0xb4, 0xfa);
+/// How far an inactive pane's background moves toward black.
+const INACTIVE_DARKEN: f32 = 0.35;
+/// How far an inactive pane's text moves toward its background.
+const INACTIVE_FADE: f32 = 0.35;
+
+/// `a` moved `t` (0 to 1) of the way toward `b`, channel by channel.
+pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let channel = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    (channel(a.0, b.0), channel(a.1, b.1), channel(a.2, b.2))
 }
 
 /// Text drawn at a cell position of the window, for the tab bar and dividers.
@@ -118,6 +143,8 @@ pub struct Run {
     pub bold: bool,
     /// A solid background behind the run's cells.
     pub fill: Option<Rgb>,
+    /// Height of the run in rows; the text is centered in it.
+    pub rows: usize,
 }
 
 /// Width of the margin on each side of the cells, in cell widths.
@@ -325,12 +352,38 @@ impl Renderer {
         let cell_width = self.cell_width;
         let line_height = self.cell_height;
         let pad = self.padding();
+        // Rectangles under the text: (left, top, width, height, color).
+        let mut boxes: Vec<(f32, f32, f32, f32, Rgb)> = Vec::new();
 
         for view in panes {
             let grid = view.grid;
             let pane_left = pad + view.col as f32 * cell_width;
             let pane_top = view.row as f32 * line_height;
             let pane_width = grid.cols() as f32 * cell_width;
+            let pane_height = grid.rows() as f32 * line_height;
+            let dim = view.focus == Focus::Inactive;
+            match view.focus {
+                Focus::Only => {}
+                Focus::Inactive => boxes.push((
+                    pane_left,
+                    pane_top,
+                    pane_width,
+                    pane_height,
+                    mix(self.theme.background, (0, 0, 0), INACTIVE_DARKEN),
+                )),
+                Focus::Active => {
+                    let t = (cell_width / 4.0).max(2.0);
+                    for (l, tp, w, h) in [
+                        (pane_left, pane_top, pane_width, t),
+                        (pane_left, pane_top + pane_height - t, pane_width, t),
+                        (pane_left, pane_top, t, pane_height),
+                        (pane_left + pane_width - t, pane_top, t, pane_height),
+                    ] {
+                        boxes.push((l, tp, w, h, FOCUS_BORDER));
+                    }
+                }
+            }
+            let pane_default = self.pane_color(CellAttrs::default(), dim);
             // Text never spills outside its own pane.
             let bounds = TextBounds {
                 left: pane_left.floor() as i32,
@@ -344,16 +397,16 @@ impl Renderer {
                 let mut col = 0usize;
                 while col < cells.len() {
                     let start = col;
-                    let color = self.cell_color(cells[col].attrs);
+                    let color = self.pane_color(cells[col].attrs, dim);
                     let mut text = String::new();
-                    while col < cells.len() && self.cell_color(cells[col].attrs) == color {
+                    while col < cells.len() && self.pane_color(cells[col].attrs, dim) == color {
                         let cell = cells[col];
                         text.push(if cell.attrs.hidden { ' ' } else { cell.ch });
                         col += 1;
                     }
 
                     // Skip runs that are visually empty in the default color.
-                    if color == default_color && text.chars().all(|ch| ch == ' ') {
+                    if color == pane_default && text.chars().all(|ch| ch == ' ') {
                         continue;
                     }
 
@@ -411,7 +464,7 @@ impl Renderer {
             placements.push((
                 buffers.len(),
                 pad + run.col as f32 * cell_width,
-                run.row as f32 * line_height,
+                run.row as f32 * line_height + (run.rows.max(1) - 1) as f32 * line_height / 2.0,
                 window_bounds,
             ));
             buffers.push(buffer);
@@ -457,17 +510,25 @@ impl Renderer {
         } else {
             |v: u8| v as f64 / 255.0
         };
-        let fills: Vec<QuadRect> = runs
+        let run_boxes = runs.iter().filter_map(|run| {
+            Some((
+                pad + run.col as f32 * cell_width,
+                run.row as f32 * line_height,
+                run.text.chars().count() as f32 * cell_width,
+                run.rows.max(1) as f32 * line_height,
+                run.fill?,
+            ))
+        });
+        let fills: Vec<QuadRect> = boxes
             .iter()
-            .filter_map(|run| {
-                let (r, g, b) = run.fill?;
-                Some(QuadRect {
-                    left: pad + run.col as f32 * cell_width,
-                    top: run.row as f32 * line_height,
-                    width: run.text.chars().count() as f32 * cell_width,
-                    height: line_height,
-                    color: [linear(r) as f32, linear(g) as f32, linear(b) as f32],
-                })
+            .copied()
+            .chain(run_boxes)
+            .map(|(left, top, width, height, (r, g, b))| QuadRect {
+                left,
+                top,
+                width,
+                height,
+                color: [linear(r) as f32, linear(g) as f32, linear(b) as f32],
             })
             .collect();
         self.quads
@@ -521,11 +582,19 @@ impl Renderer {
         false
     }
 
-    fn cell_color(&self, attrs: CellAttrs) -> GpuColor {
-        let (r, g, b) = match attrs.fg {
+    /// The text color of a cell; `dim` fades it toward the background of an
+    /// inactive pane.
+    fn pane_color(&self, attrs: CellAttrs, dim: bool) -> GpuColor {
+        let rgb = match attrs.fg {
             CellColor::Default => self.theme.foreground,
             CellColor::Indexed(index) => xterm_256(index),
             CellColor::Rgb(r, g, b) => (r, g, b),
+        };
+        let (r, g, b) = if dim {
+            let ground = mix(self.theme.background, (0, 0, 0), INACTIVE_DARKEN);
+            mix(rgb, ground, INACTIVE_FADE)
+        } else {
+            rgb
         };
         GpuColor::rgb(r, g, b)
     }
@@ -733,5 +802,20 @@ mod recovery_tests {
             grid_size(PhysicalSize::new(10, 10), (10.0, 20.0), 30.0).0,
             1
         );
+    }
+
+    #[test]
+    fn mixing_moves_each_channel_toward_the_target() {
+        assert_eq!(mix((100, 200, 50), (0, 0, 0), 0.0), (100, 200, 50));
+        assert_eq!(mix((100, 200, 50), (0, 0, 0), 1.0), (0, 0, 0));
+        assert_eq!(mix((100, 200, 50), (0, 0, 0), 0.5), (50, 100, 25));
+        assert_eq!(mix((0, 0, 0), (255, 255, 255), 0.5), (128, 128, 128));
+    }
+
+    #[test]
+    fn an_inactive_background_is_darker_than_the_window_in_every_channel() {
+        let bg = (0x1e, 0x1e, 0x2e);
+        let dark = mix(bg, (0, 0, 0), INACTIVE_DARKEN);
+        assert!(dark.0 < bg.0 && dark.1 < bg.1 && dark.2 < bg.2);
     }
 }

@@ -27,7 +27,9 @@ jobs:
           # Both macOS installers are built by one job so the release waits for a
           # single macOS runner, which are scarce and queued for 15 minutes (until
           # GitHub cancelled the job) when two were requested.
-          - os: macos-latest
+          # `macos-latest` never got a runner (queued 15 minutes, then cancelled), so
+          # this pins another arm64 image, which has its own queue.
+          - os: macos-14
             target: aarch64-apple-darwin
             asset: myterm-installer-macos-arm64
             exe: ""

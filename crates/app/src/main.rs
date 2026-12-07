@@ -1,15 +1,20 @@
 //! myTerm: a fast, native, cross-platform terminal emulator.
 
+mod chrome;
 mod icon;
 mod keys;
 mod renderer;
 mod shortcuts;
 mod terminal;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use myterm_core::{command_line, Config, SetupAction, SetupMenu, ShellPicker};
-use renderer::{grid_size, Renderer, Theme};
+use myterm_core::layout::{Axis, PaneId, Rect};
+use myterm_core::tabs::{Closed, Tabs};
+use myterm_core::{command_line, Config, Grid, SetupAction, SetupMenu, ShellPicker};
+use renderer::{grid_size, PaneView, Renderer, Theme};
+use shortcuts::Action;
 use terminal::{Terminal, UserEvent};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -18,6 +23,10 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+/// Cells a pane grows or shrinks per resize shortcut.
+const RESIZE_COLS: u16 = 2;
+const RESIZE_ROWS: u16 = 1;
+
 /// Application state driven by winit's `ApplicationHandler`.
 struct App {
     config: Config,
@@ -25,14 +34,19 @@ struct App {
     proxy: EventLoopProxy<UserEvent>,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
-    terminal: Option<Terminal>,
+    /// The tabs and the panes inside them. Pane ids are also the keys of
+    /// `sessions`.
+    tabs: Tabs,
+    /// One running session per pane.
+    sessions: HashMap<PaneId, Terminal>,
     /// Shell menu overlay; while open it receives all keyboard input.
     picker: Option<ShellPicker>,
     /// Install menu for oh-my-zsh / oh-my-posh; mutually exclusive with `picker`.
     setup: Option<SetupMenu>,
     /// First-run welcome screen; it takes all keyboard input while shown.
     welcome: bool,
-    /// Id given to the next spawned session.
+    /// Id given to the next spawned session. It differs from the pane id so a
+    /// session replaced by a shell switch can be told apart when it ends.
     next_session_id: u64,
     modifiers: ModifiersState,
     /// Set when startup failed, so `main` can exit with a non-zero status.
@@ -42,13 +56,15 @@ struct App {
 impl App {
     fn new(config: Config, proxy: EventLoopProxy<UserEvent>) -> Self {
         let theme = Theme::from_config(&config.theme);
+        let (tabs, _first_pane) = Tabs::new();
         Self {
             config,
             theme,
             proxy,
             window: None,
             renderer: None,
-            terminal: None,
+            tabs,
+            sessions: HashMap::new(),
             picker: None,
             setup: None,
             welcome: false,
@@ -93,6 +109,9 @@ impl App {
             };
 
         let (cols, rows) = grid_size(window.inner_size(), renderer.cell_size());
+        let Some(first_pane) = self.tabs.focused() else {
+            return;
+        };
         let terminal = match Terminal::spawn(
             self.take_session_id(),
             &self.config,
@@ -106,10 +125,10 @@ impl App {
                 return;
             }
         };
+        self.sessions.insert(first_pane, terminal);
 
         self.window = Some(window);
         self.renderer = Some(renderer);
-        self.terminal = Some(terminal);
         self.welcome = Config::is_first_run(&Config::default_path());
         self.request_redraw();
     }
@@ -181,7 +200,7 @@ impl App {
                 // The commands are typed into the user's own shell, so they and
                 // their output stay visible and Ctrl+C interrupts them.
                 let line = command_line(&commands, &self.config.resolved_shell());
-                if let Some(terminal) = &mut self.terminal {
+                if let Some(terminal) = self.focused_terminal() {
                     terminal.write(line.as_bytes());
                     terminal.write(b"\r");
                 }
@@ -231,21 +250,22 @@ impl App {
         }
     }
 
-    /// Replace the running session with a new one using `shell`.
+    /// Replace the focused pane's session with a new one using `shell`.
     ///
     /// The new session starts first so a failure keeps the current one.
     /// Returns whether the switch happened.
     fn switch_shell(&mut self, shell: &str) -> bool {
-        let (Some(window), Some(renderer)) = (&self.window, &self.renderer) else {
+        let Some(pane) = self.tabs.focused() else {
             return false;
         };
-        let (cols, rows) = grid_size(window.inner_size(), renderer.cell_size());
+        let Some(rect) = self.rect_of(pane) else {
+            return false;
+        };
         let mut config = self.config.clone();
         config.shell = Some(shell.to_string());
-        let id = self.take_session_id();
-        match Terminal::spawn(id, &config, cols, rows, self.proxy.clone()) {
+        match self.spawn_in(&config, rect) {
             Ok(terminal) => {
-                if let Some(mut old) = self.terminal.replace(terminal) {
+                if let Some(mut old) = self.sessions.insert(pane, terminal) {
                     old.shutdown();
                 }
                 self.config = config;
@@ -258,6 +278,152 @@ impl App {
         }
     }
 
+    /// The session of the focused pane.
+    fn focused_terminal(&mut self) -> Option<&mut Terminal> {
+        let pane = self.tabs.focused()?;
+        self.sessions.get_mut(&pane)
+    }
+
+    /// Window size in cells.
+    fn cells(&self) -> Option<(u16, u16)> {
+        let (window, renderer) = (self.window.as_ref()?, self.renderer.as_ref()?);
+        Some(grid_size(window.inner_size(), renderer.cell_size()))
+    }
+
+    /// The cells the panes share: the window minus the tab bar, which shows
+    /// only when there is more than one tab.
+    fn pane_area(&self) -> Option<Rect> {
+        let (cols, rows) = self.cells()?;
+        let bar = u16::from(self.tabs.len() > 1);
+        Some(Rect {
+            col: 0,
+            row: bar,
+            cols,
+            rows: rows.saturating_sub(bar).max(1),
+        })
+    }
+
+    fn rect_of(&self, pane: PaneId) -> Option<Rect> {
+        let area = self.pane_area()?;
+        self.tabs
+            .all_rects(area)
+            .into_iter()
+            .find(|(id, _)| *id == pane)
+            .map(|(_, rect)| rect)
+    }
+
+    /// Start a session sized for `rect`.
+    fn spawn_in(&mut self, config: &Config, rect: Rect) -> Result<Terminal, String> {
+        let id = self.take_session_id();
+        Terminal::spawn(
+            id,
+            config,
+            rect.cols.max(1),
+            rect.rows.max(1),
+            self.proxy.clone(),
+        )
+    }
+
+    /// Give every session, in every tab, the size its pane now has.
+    fn relayout(&mut self) {
+        if let Some(area) = self.pane_area() {
+            for (pane, rect) in self.tabs.all_rects(area) {
+                if let Some(terminal) = self.sessions.get_mut(&pane) {
+                    terminal.resize(rect.cols.max(1), rect.rows.max(1));
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Open a tab running the configured shell.
+    fn new_tab(&mut self) {
+        let id = self.tabs.new_tab();
+        self.start_session(id, "open a tab");
+    }
+
+    /// Split the focused pane; a pane too small to split is left alone.
+    fn split(&mut self, axis: Axis) {
+        let Some(area) = self.pane_area() else {
+            return;
+        };
+        if let Some(id) = self.tabs.split(axis, area) {
+            self.start_session(id, "split the pane");
+        }
+    }
+
+    /// Start the session for a pane that was just added to `tabs`. When it
+    /// cannot start, the pane is taken back out, which restores the previous
+    /// tab and focus.
+    fn start_session(&mut self, pane: PaneId, what: &str) {
+        let config = self.config.clone();
+        let started = match self.rect_of(pane) {
+            Some(rect) => self.spawn_in(&config, rect),
+            None => Err("the window is not ready".to_string()),
+        };
+        match started {
+            Ok(terminal) => {
+                self.sessions.insert(pane, terminal);
+                self.relayout();
+            }
+            Err(err) => {
+                eprintln!("myterm: could not {what}: {err}");
+                self.tabs.close_pane(pane);
+                self.relayout();
+            }
+        }
+    }
+
+    /// Remove a pane. `kill` ends its session; a session that already ended
+    /// on its own needs no kill. Closing the last pane exits the application.
+    fn close_pane(&mut self, event_loop: &ActiveEventLoop, pane: PaneId, kill: bool) {
+        if let Some(mut terminal) = self.sessions.remove(&pane) {
+            if kill {
+                terminal.shutdown();
+            }
+        }
+        match self.tabs.close_pane(pane) {
+            Closed::Last => event_loop.exit(),
+            Closed::Tab | Closed::Pane => self.relayout(),
+            Closed::Unknown => {}
+        }
+    }
+
+    fn run_action(&mut self, event_loop: &ActiveEventLoop, action: Action) {
+        match action {
+            Action::NewTab => self.new_tab(),
+            Action::ClosePane => {
+                if let Some(pane) = self.tabs.focused() {
+                    self.close_pane(event_loop, pane, true);
+                }
+            }
+            Action::NextTab => self.tabs.next(),
+            Action::PreviousTab => self.tabs.previous(),
+            Action::SelectTab(index) => {
+                self.tabs.select(index);
+            }
+            Action::Split(axis) => self.split(axis),
+            Action::FocusPane(dir) => {
+                if let Some(area) = self.pane_area() {
+                    self.tabs.focus_direction(dir, area);
+                }
+            }
+            Action::ResizePane(dir) => {
+                if let Some(area) = self.pane_area() {
+                    let step = match dir {
+                        myterm_core::layout::Direction::Left
+                        | myterm_core::layout::Direction::Right => RESIZE_COLS,
+                        _ => RESIZE_ROWS,
+                    };
+                    if self.tabs.resize_focused(dir, step, area) {
+                        self.relayout();
+                    }
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
     fn request_redraw(&self) {
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -265,42 +431,104 @@ impl App {
     }
 
     fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) {
-        let (Some(renderer), Some(terminal)) = (&mut self.renderer, &mut self.terminal) else {
+        let Some(renderer) = &mut self.renderer else {
             return;
         };
         renderer.resize(size);
-        let (cols, rows) = grid_size(size, renderer.cell_size());
-        terminal.resize(cols, rows);
-        self.request_redraw();
+        self.relayout();
     }
 
-    fn redraw(&mut self) {
-        let (Some(renderer), Some(terminal)) = (&mut self.renderer, &self.terminal) else {
-            return;
-        };
-        let (grid, cursor) = terminal.snapshot();
-        let retry = if self.welcome {
+    /// The full-window screen of whichever overlay is open, if any.
+    fn overlay_screen(&self, cols: usize, rows: usize) -> Option<Grid> {
+        if self.welcome {
             let shell = self.config.resolved_shell();
             let path = Config::default_path();
-            let screen = myterm_core::welcome::render(
+            return Some(myterm_core::welcome::render(
                 myterm_core::setup::TargetOs::current().label(),
                 &shell,
                 &path.display().to_string(),
-                grid.cols(),
-                grid.rows(),
-            );
-            renderer.render(&screen, (usize::MAX, 0))
+                cols,
+                rows,
+            ));
+        }
+        match (&self.setup, &self.picker) {
+            (Some(menu), _) => Some(menu.render(cols, rows)),
+            (None, Some(picker)) => Some(picker.render(cols, rows)),
+            (None, None) => None,
+        }
+    }
+
+    fn redraw(&mut self) {
+        let Some((cols, rows)) = self.cells() else {
+            return;
+        };
+        let Some(area) = self.pane_area() else {
+            return;
+        };
+        let overlay = self.overlay_screen(usize::from(cols), usize::from(rows));
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+
+        let retry = if let Some(screen) = &overlay {
+            // An overlay covers the whole window and hides the cursor.
+            renderer.render(
+                &[PaneView {
+                    grid: screen,
+                    cursor: None,
+                    col: 0,
+                    row: 0,
+                }],
+                &[],
+            )
         } else {
-            match (&self.setup, &self.picker) {
-                (Some(menu), _) => {
-                    renderer.render(&menu.render(grid.cols(), grid.rows()), (usize::MAX, 0))
-                }
-                // Off-screen cursor row hides the block cursor behind the menu.
-                (None, Some(picker)) => {
-                    renderer.render(&picker.render(grid.cols(), grid.rows()), (usize::MAX, 0))
-                }
-                (None, None) => renderer.render(&grid, cursor),
+            if self.tabs.is_empty() {
+                return;
             }
+            let layout = self.tabs.active_layout();
+            let focused = self.tabs.focused();
+            let rects = layout.rects(area);
+            let snapshots: Vec<(Rect, Grid, (usize, usize), bool)> = rects
+                .iter()
+                .filter_map(|(pane, rect)| {
+                    let (grid, cursor) = self.sessions.get(pane)?.snapshot();
+                    Some((*rect, grid, cursor, Some(*pane) == focused))
+                })
+                .collect();
+            let views: Vec<PaneView<'_>> = snapshots
+                .iter()
+                .map(|(rect, grid, cursor, is_focused)| PaneView {
+                    grid,
+                    cursor: is_focused.then_some(*cursor),
+                    col: usize::from(rect.col),
+                    row: usize::from(rect.row),
+                })
+                .collect();
+
+            let mut runs = Vec::new();
+            if self.tabs.len() > 1 {
+                let labels: Vec<String> = (0..self.tabs.len())
+                    .map(|index| {
+                        self.tabs
+                            .focused_in(index)
+                            .and_then(|pane| self.sessions.get(&pane))
+                            .map(|terminal| terminal.label().to_string())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                runs.extend(chrome::tab_bar(
+                    usize::from(cols),
+                    &labels,
+                    self.tabs.active_index(),
+                ));
+            }
+            let focused_rect = focused
+                .and_then(|pane| rects.iter().find(|(id, _)| *id == pane))
+                .map(|(_, rect)| *rect);
+            if let Some(rect) = focused_rect {
+                runs.extend(chrome::dividers(&layout.dividers(area), rect));
+            }
+            renderer.render(&views, &runs)
         };
         // The surface was recreated and nothing was painted: draw again.
         if retry {
@@ -308,7 +536,7 @@ impl App {
         }
     }
 
-    fn on_key(&mut self, event: &KeyEvent) {
+    fn on_key(&mut self, event_loop: &ActiveEventLoop, event: &KeyEvent) {
         if event.state != ElementState::Pressed {
             return;
         }
@@ -334,13 +562,28 @@ impl App {
             self.on_picker_key(event);
             return;
         }
-        let Some(terminal) = &mut self.terminal else {
+
+        if let Some(action) = shortcuts::action_for(
+            &event.logical_key,
+            self.modifiers,
+            cfg!(target_os = "macos"),
+        ) {
+            // Holding the keys must not open tab after tab or split again and again.
+            let once = matches!(
+                action,
+                Action::NewTab | Action::ClosePane | Action::Split(_)
+            );
+            if !(event.repeat && once) {
+                self.run_action(event_loop, action);
+            }
             return;
-        };
+        }
 
         let text = event.text.as_ref().map(|t| t.as_str());
         if let Some(bytes) = keys::encode(&event.logical_key, text, self.modifiers) {
-            terminal.write(&bytes);
+            if let Some(terminal) = self.focused_terminal() {
+                terminal.write(&bytes);
+            }
         }
     }
 }
@@ -360,9 +603,15 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Wake => self.request_redraw(),
             UserEvent::Exit(id) => {
-                // A session replaced by a shell switch also ends; ignore it.
-                if self.terminal.as_ref().is_some_and(|t| t.id() == id) {
-                    event_loop.exit();
+                // A session replaced by a shell switch, or closed from the
+                // keyboard, also reports here; only a live session closes its pane.
+                let pane = self
+                    .sessions
+                    .iter()
+                    .find(|(_, terminal)| terminal.id() == id)
+                    .map(|(pane, _)| *pane);
+                if let Some(pane) = pane {
+                    self.close_pane(event_loop, pane, false);
                 }
             }
         }
@@ -376,7 +625,7 @@ impl ApplicationHandler<UserEvent> for App {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(terminal) = &mut self.terminal {
+                for terminal in self.sessions.values_mut() {
                     terminal.shutdown();
                 }
                 event_loop.exit();
@@ -386,7 +635,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
             }
-            WindowEvent::KeyboardInput { event, .. } => self.on_key(&event),
+            WindowEvent::KeyboardInput { event, .. } => self.on_key(event_loop, &event),
             _ => {}
         }
     }

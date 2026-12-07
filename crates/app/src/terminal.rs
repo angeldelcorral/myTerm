@@ -22,6 +22,10 @@ pub enum UserEvent {
 /// A running terminal session.
 pub struct Terminal {
     id: u64,
+    /// Short name of the shell, for the tab bar.
+    label: String,
+    /// Last size given to the PTY, so an unchanged size is not sent again.
+    size: (u16, u16),
     pty: PtySession,
     parser: Arc<Mutex<VtParser>>,
 }
@@ -52,12 +56,26 @@ impl Terminal {
             .spawn(move || read_loop(id, reader, shared, proxy))
             .map_err(|err| format!("failed to start reader thread: {err}"))?;
 
-        Ok(Self { id, pty, parser })
+        let label = std::path::Path::new(&shell)
+            .file_stem()
+            .map_or_else(|| shell.clone(), |name| name.to_string_lossy().into_owned());
+        Ok(Self {
+            id,
+            label,
+            size: (cols, rows),
+            pty,
+            parser,
+        })
     }
 
     /// Identifier used to match this session's [`UserEvent::Exit`].
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Short name of the shell running here, such as `zsh`.
+    pub fn label(&self) -> &str {
+        &self.label
     }
 
     /// Send raw bytes (already encoded as terminal input) to the child.
@@ -69,6 +87,10 @@ impl Terminal {
 
     /// Resize both the PTY and the screen grid.
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        if self.size == (cols, rows) {
+            return;
+        }
+        self.size = (cols, rows);
         if let Err(err) = self.pty.resize(cols, rows) {
             eprintln!("myterm: failed to resize pty: {err}");
         }

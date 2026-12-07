@@ -1,0 +1,254 @@
+//! The tab bar and the pane dividers, as text runs for the renderer.
+//!
+//! Pure functions from layout data to [`Run`]s, so what is drawn can be
+//! checked without a window.
+
+use myterm_core::layout::{Axis, Divider, Rect};
+
+use crate::renderer::Run;
+
+const ACCENT: (u8, u8, u8) = (0x89, 0xb4, 0xfa);
+const DIM: (u8, u8, u8) = (0x6c, 0x70, 0x86);
+/// Longest tab label, in characters.
+const MAX_LABEL: usize = 16;
+
+/// A tab's text: a marker column, its number counting from 1, and its label.
+fn tab_text(index: usize, label: &str, active: bool) -> String {
+    let name = if label.chars().count() > MAX_LABEL {
+        let kept: String = label.chars().take(MAX_LABEL - 1).collect();
+        format!("{kept}\u{2026}")
+    } else {
+        label.to_string()
+    };
+    let marker = if active { '\u{258e}' } else { ' ' };
+    format!("{marker}{} {name} ", index + 1)
+}
+
+/// The tab bar for a window `cols` wide: one run per visible tab. The active
+/// tab is accented and always visible; tabs scroll out of view on the left
+/// when they do not fit.
+pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
+    let widths: Vec<usize> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| tab_text(i, label, i == active).chars().count())
+        .collect();
+    // The first visible tab is the leftmost one that still leaves room for
+    // everything up to and including the active tab.
+    let active = active.min(labels.len().saturating_sub(1));
+    let first = (0..=active)
+        .find(|&start| widths[start..=active].iter().sum::<usize>() <= cols)
+        .unwrap_or(active);
+
+    let mut runs = Vec::new();
+    let mut col = 0;
+    for (index, label) in labels.iter().enumerate().skip(first) {
+        let is_active = index == active;
+        let text: String = tab_text(index, label, is_active)
+            .chars()
+            .take(cols - col)
+            .collect();
+        let width = text.chars().count();
+        if width < widths[index] && !is_active {
+            break;
+        }
+        runs.push(Run {
+            col,
+            row: 0,
+            text,
+            color: if is_active { ACCENT } else { DIM },
+            bold: is_active,
+        });
+        col += width;
+        if col >= cols {
+            break;
+        }
+    }
+    runs
+}
+
+/// Whether `focused` borders the divider, so the line can be accented.
+fn touches(divider: &Divider, focused: Rect) -> bool {
+    let (d, f) = (divider.rect, focused);
+    let end = |start: u16, len: u16| u32::from(start) + u32::from(len);
+    let overlap = |a: u16, alen: u16, b: u16, blen: u16| {
+        u32::from(a) < end(b, blen) && u32::from(b) < end(a, alen)
+    };
+    match divider.axis {
+        Axis::SideBySide => {
+            overlap(f.row, f.rows, d.row, d.rows)
+                && (end(f.col, f.cols) == u32::from(d.col) || u32::from(f.col) == end(d.col, 1))
+        }
+        Axis::Stacked => {
+            overlap(f.col, f.cols, d.col, d.cols)
+                && (end(f.row, f.rows) == u32::from(d.row) || u32::from(f.row) == end(d.row, 1))
+        }
+    }
+}
+
+/// The lines between panes. Those touching the focused pane are accented.
+pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
+    let mut runs = Vec::new();
+    for divider in dividers {
+        let color = if touches(divider, focused) {
+            ACCENT
+        } else {
+            DIM
+        };
+        let rect = divider.rect;
+        match divider.axis {
+            Axis::SideBySide => {
+                for row in rect.row..rect.row.saturating_add(rect.rows) {
+                    runs.push(Run {
+                        col: usize::from(rect.col),
+                        row: usize::from(row),
+                        text: "\u{2502}".to_string(),
+                        color,
+                        bold: false,
+                    });
+                }
+            }
+            Axis::Stacked => runs.push(Run {
+                col: usize::from(rect.col),
+                row: usize::from(rect.row),
+                text: "\u{2500}".repeat(usize::from(rect.cols)),
+                color,
+                bold: false,
+            }),
+        }
+    }
+    runs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+    fn width(run: &Run) -> usize {
+        run.text.chars().count()
+    }
+    const fn r(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
+        Rect {
+            col,
+            row,
+            cols,
+            rows,
+        }
+    }
+
+    #[test]
+    fn each_tab_is_numbered_from_one_and_the_active_one_is_marked() {
+        let runs = tab_bar(80, &labels(&["zsh", "bash", "fish"]), 1);
+        let texts: Vec<&str> = runs.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(texts, vec![" 1 zsh ", "\u{258e}2 bash ", " 3 fish "]);
+        assert!(runs.iter().all(|x| x.row == 0));
+    }
+
+    #[test]
+    fn tabs_sit_side_by_side_from_the_left_edge() {
+        let runs = tab_bar(80, &labels(&["zsh", "bash"]), 0);
+        assert_eq!(runs[0].col, 0);
+        assert_eq!(runs[1].col, width(&runs[0]));
+    }
+
+    #[test]
+    fn the_active_tab_is_accented_and_bold_the_others_are_dim() {
+        let runs = tab_bar(80, &labels(&["zsh", "bash"]), 1);
+        assert_eq!((runs[1].color, runs[1].bold), (ACCENT, true));
+        assert_eq!((runs[0].color, runs[0].bold), (DIM, false));
+    }
+
+    #[test]
+    fn a_long_label_is_cut_with_an_ellipsis() {
+        let runs = tab_bar(80, &labels(&["a-very-long-shell-name-indeed"]), 0);
+        assert_eq!(
+            runs[0].text,
+            format!("\u{258e}1 {}\u{2026} ", "a-very-long-she")
+        );
+    }
+
+    #[test]
+    fn when_tabs_do_not_fit_the_active_one_stays_visible_and_nothing_overflows() {
+        let names = labels(&["one", "two", "three", "four", "five", "six"]);
+        for active in 0..names.len() {
+            let runs = tab_bar(24, &names, active);
+            assert!(
+                runs.iter().any(|x| x.text.starts_with('\u{258e}')),
+                "active tab {active} must be drawn"
+            );
+            for run in &runs {
+                assert!(run.col + width(run) <= 24, "{run:?} overflows 24 columns");
+            }
+        }
+    }
+
+    #[test]
+    fn a_side_by_side_divider_is_a_vertical_line_one_run_per_row() {
+        let d = Divider {
+            axis: Axis::SideBySide,
+            rect: r(40, 1, 1, 3),
+        };
+        let runs = dividers(&[d], r(60, 1, 20, 3));
+        let at: Vec<(usize, usize, &str)> = runs
+            .iter()
+            .map(|x| (x.col, x.row, x.text.as_str()))
+            .collect();
+        assert_eq!(
+            at,
+            vec![
+                (40, 1, "\u{2502}"),
+                (40, 2, "\u{2502}"),
+                (40, 3, "\u{2502}")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stacked_divider_is_one_horizontal_run() {
+        let d = Divider {
+            axis: Axis::Stacked,
+            rect: r(0, 13, 6, 1),
+        };
+        let runs = dividers(&[d], r(0, 14, 6, 5));
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].col, runs[0].row), (0, 13));
+        assert_eq!(runs[0].text, "\u{2500}".repeat(6));
+    }
+
+    #[test]
+    fn only_dividers_touching_the_focused_pane_are_accented() {
+        let vertical = Divider {
+            axis: Axis::SideBySide,
+            rect: r(40, 1, 1, 24),
+        };
+        let horizontal = Divider {
+            axis: Axis::Stacked,
+            rect: r(41, 13, 40, 1),
+        };
+        // Focus on the left pane: it touches the vertical line only.
+        let left = r(0, 1, 40, 24);
+        assert_eq!(dividers(&[vertical], left)[0].color, ACCENT);
+        assert_eq!(dividers(&[horizontal], left)[0].color, DIM);
+        // Focus on the top-right pane: it touches both.
+        let top_right = r(41, 1, 40, 12);
+        assert_eq!(dividers(&[vertical], top_right)[0].color, ACCENT);
+        assert_eq!(dividers(&[horizontal], top_right)[0].color, ACCENT);
+        // Focus on the bottom-right pane touches the horizontal line (from below).
+        let bottom_right = r(41, 14, 40, 11);
+        assert_eq!(dividers(&[horizontal], bottom_right)[0].color, ACCENT);
+    }
+
+    #[test]
+    fn a_pane_far_from_a_divider_does_not_light_it_up() {
+        // Same column as the divider's neighbour, but beside the divider's rows.
+        let vertical = Divider {
+            axis: Axis::SideBySide,
+            rect: r(40, 1, 1, 10),
+        };
+        let below = r(0, 12, 40, 10);
+        assert_eq!(dividers(&[vertical], below)[0].color, DIM);
+    }
+}

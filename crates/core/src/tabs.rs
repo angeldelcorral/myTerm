@@ -170,6 +170,20 @@ impl Tabs {
             .collect()
     }
 
+    /// Where every pane of every tab goes inside `area`, in tab order. Hidden
+    /// tabs are included so their sessions keep the right size.
+    pub fn all_rects(&self, area: Rect) -> Vec<(PaneId, Rect)> {
+        self.tabs
+            .iter()
+            .flat_map(|tab| tab.layout.rects(area))
+            .collect()
+    }
+
+    /// The pane with the focus in the tab at `index`.
+    pub fn focused_in(&self, index: usize) -> Option<PaneId> {
+        self.tabs.get(index).map(|tab| tab.layout.focused())
+    }
+
     /// Move the focus within the active tab. Returns false when it did not move.
     pub fn focus_direction(&mut self, dir: Direction, area: Rect) -> bool {
         self.tabs
@@ -370,5 +384,26 @@ mod tests {
         assert_eq!(cols, 45);
         assert!(t.focus_direction(Direction::Right, AREA));
         assert_eq!(t.focused(), Some(b));
+    }
+
+    #[test]
+    fn rects_cover_every_tab_and_each_tab_remembers_its_focus() {
+        let (mut t, a) = Tabs::new();
+        let b = t.split(Axis::SideBySide, AREA).unwrap();
+        let c = t.new_tab();
+        let rects = t.all_rects(AREA);
+        let ids: Vec<PaneId> = rects.iter().map(|(p, _)| *p).collect();
+        assert_eq!(ids, vec![a, b, c]);
+        assert_eq!(
+            rects[2].1, AREA,
+            "a lone pane fills the area, hidden or not"
+        );
+        assert_eq!(
+            t.focused_in(0),
+            Some(b),
+            "the split moved tab 0's focus to b"
+        );
+        assert_eq!(t.focused_in(1), Some(c));
+        assert_eq!(t.focused_in(2), None);
     }
 }

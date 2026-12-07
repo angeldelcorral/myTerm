@@ -1,14 +1,14 @@
 //! GPU text renderer: a winit window drawn with wgpu and glyphon.
 //!
 //! The renderer is deliberately kept separate from terminal emulation: it only
-//! receives a [`Grid`] snapshot and paints it. Swapping the renderer (or adding
-//! tabs/splits) does not touch the VT core.
+//! receives [`Grid`] snapshots, each at a cell offset, plus loose text runs for
+//! the tab bar and dividers, and paints them. It does not touch the VT core.
 
 use std::sync::Arc;
 
 use glyphon::{
     Attrs, Buffer, Cache, Color as GpuColor, Family, FontSystem, Metrics, Resolution, Shaping,
-    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
+    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
 };
 use myterm_core::config::{FontConfig, ThemeConfig};
 use myterm_core::{Attrs as CellAttrs, Color as CellColor, Grid};
@@ -95,6 +95,26 @@ fn xterm_256(index: u8) -> Rgb {
     }
     let v = 8 + (index - 232) * 10;
     (v, v, v)
+}
+
+/// One terminal screen placed at a cell offset inside the window.
+pub struct PaneView<'a> {
+    pub grid: &'a Grid,
+    /// Cursor `(row, col)` inside the grid, or `None` to hide it.
+    pub cursor: Option<(usize, usize)>,
+    /// Top-left corner, in window cells.
+    pub col: usize,
+    pub row: usize,
+}
+
+/// Text drawn at a cell position of the window, for the tab bar and dividers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub col: usize,
+    pub row: usize,
+    pub text: String,
+    pub color: Rgb,
+    pub bold: bool,
 }
 
 /// Owns the wgpu surface, device and glyphon text pipeline for one window.
@@ -242,11 +262,11 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    /// Paint one frame of `grid` and the block cursor at `cursor` (row, col).
+    /// Paint one frame: every pane with its block cursor, then `runs` on top.
     ///
     /// Returns `true` when the surface had to be recreated and the caller
     /// should request another redraw, because nothing was painted.
-    pub fn render(&mut self, grid: &Grid, cursor: (usize, usize)) -> bool {
+    pub fn render(&mut self, panes: &[PaneView<'_>], runs: &[Run]) -> bool {
         let status = self.surface.get_current_texture();
         let action = recovery(&status);
         let frame = match status {
@@ -274,80 +294,117 @@ impl Renderer {
                 label: Some("myterm encoder"),
             });
 
-        let width = self.config.width as f32;
-        let bounds = TextBounds {
+        let (window_w, window_h) = (self.config.width as i32, self.config.height as i32);
+        let window_bounds = TextBounds {
             left: 0,
             top: 0,
-            right: self.config.width as i32,
-            bottom: self.config.height as i32,
+            right: window_w,
+            bottom: window_h,
         };
         let default_color = to_gpu_color(self.theme.foreground);
 
         let family = family_of(&self.font_family);
         let mut buffers: Vec<Buffer> = Vec::new();
-        let mut placements: Vec<(usize, f32, f32)> = Vec::new();
+        // (buffer index, left, top, clip rectangle)
+        let mut placements: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
         let cell_width = self.cell_width;
         let line_height = self.cell_height;
 
-        for row in 0..grid.rows() {
-            let cells = &grid.screen()[row];
-            let mut col = 0usize;
-            while col < cells.len() {
-                let start = col;
-                let color = self.cell_color(cells[col].attrs);
-                let mut text = String::new();
-                while col < cells.len() && self.cell_color(cells[col].attrs) == color {
-                    let cell = cells[col];
-                    text.push(if cell.attrs.hidden { ' ' } else { cell.ch });
-                    col += 1;
+        for view in panes {
+            let grid = view.grid;
+            let pane_left = view.col as f32 * cell_width;
+            let pane_top = view.row as f32 * line_height;
+            let pane_width = grid.cols() as f32 * cell_width;
+            // Text never spills outside its own pane.
+            let bounds = TextBounds {
+                left: pane_left.floor() as i32,
+                top: pane_top.floor() as i32,
+                right: ((pane_left + pane_width).ceil() as i32).min(window_w),
+                bottom: ((pane_top + grid.rows() as f32 * line_height).ceil() as i32).min(window_h),
+            };
+
+            for row in 0..grid.rows() {
+                let cells = &grid.screen()[row];
+                let mut col = 0usize;
+                while col < cells.len() {
+                    let start = col;
+                    let color = self.cell_color(cells[col].attrs);
+                    let mut text = String::new();
+                    while col < cells.len() && self.cell_color(cells[col].attrs) == color {
+                        let cell = cells[col];
+                        text.push(if cell.attrs.hidden { ' ' } else { cell.ch });
+                        col += 1;
+                    }
+
+                    // Skip runs that are visually empty in the default color.
+                    if color == default_color && text.chars().all(|ch| ch == ' ') {
+                        continue;
+                    }
+
+                    let left = pane_left + start as f32 * cell_width;
+                    let top = pane_top + row as f32 * line_height;
+                    let run_width = (pane_width - start as f32 * cell_width).max(1.0);
+
+                    let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
+                    buffer.set_size(Some(run_width), Some(line_height));
+                    let attrs = Attrs::new().family(family).color(color);
+                    buffer.set_text(&text, &attrs, Shaping::Advanced, None);
+                    buffer.shape_until_scroll(&mut self.font_system, false);
+
+                    placements.push((buffers.len(), left, top, bounds));
+                    buffers.push(buffer);
                 }
+            }
 
-                // Skip runs that are visually empty in the default color.
-                if color == default_color && text.chars().all(|ch| ch == ' ') {
-                    continue;
+            // Block cursor: a filled cell painted on top of the pane.
+            if let Some((cursor_row, cursor_col)) = view.cursor {
+                if cursor_row < grid.rows() {
+                    let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
+                    buffer.set_size(Some(cell_width.max(1.0)), Some(line_height));
+                    let attrs = Attrs::new()
+                        .family(family)
+                        .color(to_gpu_color(self.theme.cursor));
+                    buffer.set_text("\u{2588}", &attrs, Shaping::Advanced, None);
+                    buffer.shape_until_scroll(&mut self.font_system, false);
+                    placements.push((
+                        buffers.len(),
+                        pane_left + cursor_col as f32 * cell_width,
+                        pane_top + cursor_row as f32 * line_height,
+                        bounds,
+                    ));
+                    buffers.push(buffer);
                 }
-
-                let left = start as f32 * cell_width;
-                let top = row as f32 * line_height;
-                let run_width = (width - left).max(1.0);
-
-                let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
-                buffer.set_size(Some(run_width), Some(line_height));
-                let attrs = Attrs::new().family(family).color(color);
-                buffer.set_text(&text, &attrs, Shaping::Advanced, None);
-                buffer.shape_until_scroll(&mut self.font_system, false);
-
-                placements.push((buffers.len(), left, top));
-                buffers.push(buffer);
             }
         }
 
-        // Block cursor: a filled cell painted on top of the grid.
-        let (cursor_row, cursor_col) = cursor;
-        if cursor_row < grid.rows() {
+        // Chrome (tab bar, dividers) goes last so it is painted over the panes.
+        for run in runs {
+            let width = (run.text.chars().count() as f32 * cell_width).max(1.0);
             let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
-            buffer.set_size(Some(cell_width.max(1.0)), Some(line_height));
-            let attrs = Attrs::new()
-                .family(family)
-                .color(to_gpu_color(self.theme.cursor));
-            buffer.set_text("\u{2588}", &attrs, Shaping::Advanced, None);
+            buffer.set_size(Some(width), Some(line_height));
+            let mut attrs = Attrs::new().family(family).color(to_gpu_color(run.color));
+            if run.bold {
+                attrs = attrs.weight(Weight::BOLD);
+            }
+            buffer.set_text(&run.text, &attrs, Shaping::Advanced, None);
             buffer.shape_until_scroll(&mut self.font_system, false);
             placements.push((
                 buffers.len(),
-                cursor_col as f32 * cell_width,
-                cursor_row as f32 * line_height,
+                run.col as f32 * cell_width,
+                run.row as f32 * line_height,
+                window_bounds,
             ));
             buffers.push(buffer);
         }
 
         let areas: Vec<TextArea<'_>> = placements
             .iter()
-            .map(|(index, left, top)| TextArea {
+            .map(|(index, left, top, bounds)| TextArea {
                 buffer: &buffers[*index],
                 left: *left,
                 top: *top,
                 scale: 1.0,
-                bounds,
+                bounds: *bounds,
                 default_color,
                 custom_glyphs: &[],
             })

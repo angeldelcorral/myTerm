@@ -1,6 +1,4 @@
 //! The keyboard shortcuts for tabs and panes.
-// Temporary: nothing calls this module until the window is wired up.
-#![allow(dead_code)]
 //!
 //! A pure table from key, modifiers and platform to an [`Action`]. Anything
 //! that is not listed here is left alone, so it reaches the program running

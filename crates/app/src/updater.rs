@@ -149,6 +149,9 @@ pub fn update_key(key: &Key) -> Option<UpdateKey> {
         Key::Named(NamedKey::ArrowUp) => Some(UpdateKey::Up),
         Key::Named(NamedKey::ArrowDown) => Some(UpdateKey::Down),
         Key::Character(text) => match text.to_ascii_lowercase().as_str() {
+            // Y and N answer the "update now?" question like Enter and Esc.
+            "y" => Some(UpdateKey::Enter),
+            "n" => Some(UpdateKey::Escape),
             "s" => Some(UpdateKey::Skip),
             "l" => Some(UpdateKey::Later),
             _ => None,
@@ -241,6 +244,9 @@ mod tests {
         assert_eq!(update_key(&ch("s")), Some(UpdateKey::Skip));
         assert_eq!(update_key(&ch("S")), Some(UpdateKey::Skip));
         assert_eq!(update_key(&ch("l")), Some(UpdateKey::Later));
+        assert_eq!(update_key(&ch("y")), Some(UpdateKey::Enter));
+        assert_eq!(update_key(&ch("Y")), Some(UpdateKey::Enter));
+        assert_eq!(update_key(&ch("n")), Some(UpdateKey::Escape));
         assert_eq!(update_key(&ch("x")), None);
         assert_eq!(update_key(&Key::Named(NamedKey::Tab)), None);
     }

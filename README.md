@@ -72,9 +72,6 @@ myTerm binary and its icon inside, so it needs no network once downloaded. It
 shows a small interactive screen (install, update, uninstall) or runs
 unattended with flags.
 
-> No release is published yet, so the download links below start working with
-> the first `v*` tag. Until then, build the installer yourself (see below).
-
 **Linux and macOS** (one line; checks the download's SHA-256 before running it):
 
 ```sh
@@ -218,7 +215,8 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
 
 - Updates in place. At startup (at most once a day, in the background) myTerm
   asks GitHub whether a newer release exists and, if so, shows an update screen
-  with the release notes: `Enter` update now, `S` skip this version, `L` later.
+  with the release notes and asks "Update now?": `Y` or `Enter` yes, `N` or
+  `Esc` no (it asks again on the next check), `S` skip this version.
   Choosing to update asks you to close myTerm, downloads the installer for your
   system, checks its SHA-256 against the checksum published with the release,
   closes myTerm, and the installer replaces the files and starts myTerm again.

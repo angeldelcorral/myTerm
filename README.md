@@ -232,8 +232,8 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   time of the last check are kept in `update/state.json` beside `config.toml`.
 
 - Tabs and split panes, all from the keyboard. Each tab and each pane runs its
-  own shell. The tab bar appears only when there is more than one tab, so a
-  single pane looks exactly as before.
+  own shell. The tab bar is always visible, with a `+` after the last tab that
+  opens a new one, and the window keeps a margin of two columns on each side.
 
   | Action | Linux / Windows | macOS |
   | ------ | --------------- | ----- |

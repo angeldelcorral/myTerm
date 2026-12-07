@@ -142,7 +142,11 @@ impl App {
                 }
             };
 
-        let (cols, rows) = grid_size(window.inner_size(), renderer.cell_size());
+        let (cols, rows) = grid_size(
+            window.inner_size(),
+            renderer.cell_size(),
+            renderer.padding(),
+        );
         let Some(first_pane) = self.tabs.focused() else {
             return;
         };
@@ -440,14 +444,18 @@ impl App {
     /// Window size in cells.
     fn cells(&self) -> Option<(u16, u16)> {
         let (window, renderer) = (self.window.as_ref()?, self.renderer.as_ref()?);
-        Some(grid_size(window.inner_size(), renderer.cell_size()))
+        Some(grid_size(
+            window.inner_size(),
+            renderer.cell_size(),
+            renderer.padding(),
+        ))
     }
 
-    /// The cells the panes share: the window minus the tab bar, which shows
-    /// only when there is more than one tab.
+    /// The cells the panes share: the window minus the tab bar, which is always
+    /// shown.
     fn pane_area(&self) -> Option<Rect> {
         let (cols, rows) = self.cells()?;
-        let bar = u16::from(self.tabs.len() > 1);
+        let bar = 1;
         Some(Rect {
             col: 0,
             row: bar,
@@ -716,13 +724,11 @@ impl App {
                 .collect();
 
             let mut runs = Vec::new();
-            if self.tabs.len() > 1 {
-                runs.extend(chrome::tab_bar(
-                    usize::from(cols),
-                    &labels,
-                    self.tabs.active_index(),
-                ));
-            }
+            runs.extend(chrome::tab_bar(
+                usize::from(cols),
+                &labels,
+                self.tabs.active_index(),
+            ));
             let focused_rect = focused
                 .and_then(|pane| rects.iter().find(|(id, _)| *id == pane))
                 .map(|(_, rect)| *rect);

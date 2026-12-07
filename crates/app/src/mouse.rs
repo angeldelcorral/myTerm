@@ -86,10 +86,12 @@ impl App {
         if self.tabs.is_empty() {
             return Hit::Nothing;
         }
-        let spans = (self.tabs.len() > 1).then(|| {
-            let cols = self.cells().map_or(0, |(cols, _)| usize::from(cols));
-            crate::chrome::tab_spans(cols, &self.tab_labels(), self.tabs.active_index())
-        });
+        let cols = self.cells().map_or(0, |(cols, _)| usize::from(cols));
+        let spans = Some(crate::chrome::tab_spans(
+            cols,
+            &self.tab_labels(),
+            self.tabs.active_index(),
+        ));
         let layout = self.tabs.active_layout();
         pointer::hit(
             cell,
@@ -125,6 +127,11 @@ impl App {
         let Some((cell_size, size)) = self.cell_metrics() else {
             return;
         };
+        // Positions count from the first cell, inside the margin.
+        let x = x - self
+            .renderer
+            .as_ref()
+            .map_or(0.0, |r| f64::from(r.padding()));
         self.pointer.position = (x, y);
         let outside = pointer::cell_at(x, y, cell_size, size);
         self.pointer.cell = outside;
@@ -200,6 +207,12 @@ impl App {
             return;
         };
         match self.hit_at(cell) {
+            Hit::Tab(index) if index >= self.tabs.len() => {
+                // The `+` after the last tab.
+                if button == Button::Left {
+                    self.new_tab();
+                }
+            }
             Hit::Tab(index) => {
                 if button == Button::Left && self.tabs.select(index) {
                     self.relayout();

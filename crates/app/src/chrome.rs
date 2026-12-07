@@ -9,6 +9,8 @@ use crate::renderer::Run;
 
 const ACCENT: (u8, u8, u8) = (0x89, 0xb4, 0xfa);
 const DIM: (u8, u8, u8) = (0x6c, 0x70, 0x86);
+/// The button after the last tab that opens a new one.
+const NEW_TAB: &str = " + ";
 /// Longest tab label, in characters.
 const MAX_LABEL: usize = 16;
 
@@ -57,6 +59,10 @@ pub fn tab_spans(cols: usize, labels: &[String], active: usize) -> Vec<(usize, u
             break;
         }
     }
+    // The `+` button comes after the last tab, as a tab one past the end.
+    if col + NEW_TAB.chars().count() <= cols {
+        spans.push((labels.len(), col, NEW_TAB.chars().count()));
+    }
     spans
 }
 
@@ -75,6 +81,15 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
         .into_iter()
         .map(|(index, col, width)| {
             let is_active = index == active;
+            if index >= labels.len() {
+                return Run {
+                    col,
+                    row: 0,
+                    text: NEW_TAB.to_string(),
+                    color: ACCENT,
+                    bold: true,
+                };
+            }
             Run {
                 col,
                 row: 0,
@@ -165,7 +180,7 @@ mod tests {
     fn each_tab_is_numbered_from_one_and_the_active_one_is_marked() {
         let runs = tab_bar(80, &labels(&["zsh", "bash", "fish"]), 1);
         let texts: Vec<&str> = runs.iter().map(|x| x.text.as_str()).collect();
-        assert_eq!(texts, vec![" 1 zsh ", "\u{258e}2 bash ", " 3 fish "]);
+        assert_eq!(texts, vec![" 1 zsh ", "\u{258e}2 bash ", " 3 fish ", " + "]);
         assert!(runs.iter().all(|x| x.row == 0));
     }
 
@@ -295,8 +310,30 @@ mod tests {
     fn scrolled_tab_bars_map_clicks_to_the_visible_tabs() {
         let labels: Vec<String> = (0..6).map(|i| format!("shell{i}")).collect();
         let spans = tab_spans(30, &labels, 5);
-        assert_eq!(spans.last().unwrap().0, 5);
+        assert_eq!(spans.iter().map(|s| s.0).filter(|i| *i < 6).max(), Some(5));
         assert!(spans[0].0 > 0, "early tabs scrolled out");
         assert_eq!(tab_at(&spans, spans[0].1), Some(spans[0].0));
+    }
+
+    #[test]
+    fn a_plus_button_follows_the_last_tab_even_with_a_single_tab() {
+        let labels = vec!["zsh".to_string()];
+        let spans = tab_spans(80, &labels, 0);
+        assert_eq!(spans.len(), 2, "the tab and the button");
+        let (index, col, width) = spans[1];
+        assert_eq!(index, labels.len(), "one past the last tab");
+        assert_eq!(col, spans[0].1 + spans[0].2, "right after it");
+        assert_eq!(tab_at(&spans, col + width - 1), Some(1));
+        let runs = tab_bar(80, &labels, 0);
+        assert_eq!(runs[1].text.trim(), "+");
+        assert_eq!(runs[1].col, col);
+    }
+
+    #[test]
+    fn the_plus_button_is_left_out_when_it_does_not_fit() {
+        let labels = vec!["zsh".to_string()];
+        let tab_width = tab_spans(80, &labels, 0)[0].2;
+        let spans = tab_spans(tab_width + 2, &labels, 0);
+        assert_eq!(spans.len(), 1);
     }
 }

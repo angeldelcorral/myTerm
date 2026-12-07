@@ -117,6 +117,9 @@ pub struct Run {
     pub bold: bool,
 }
 
+/// Width of the margin on each side of the cells, in cell widths.
+const PAD_COLS: f32 = 2.0;
+
 /// Owns the wgpu surface, device and glyphon text pipeline for one window.
 pub struct Renderer {
     surface: Surface<'static>,
@@ -241,6 +244,11 @@ impl Renderer {
         })
     }
 
+    /// Empty space left and right of the cells, in physical pixels.
+    pub fn padding(&self) -> f32 {
+        self.cell_width * PAD_COLS
+    }
+
     /// Cell size in physical pixels as `(width, height)`.
     pub fn cell_size(&self) -> (f32, f32) {
         (self.cell_width, self.cell_height)
@@ -309,10 +317,11 @@ impl Renderer {
         let mut placements: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
         let cell_width = self.cell_width;
         let line_height = self.cell_height;
+        let pad = self.padding();
 
         for view in panes {
             let grid = view.grid;
-            let pane_left = view.col as f32 * cell_width;
+            let pane_left = pad + view.col as f32 * cell_width;
             let pane_top = view.row as f32 * line_height;
             let pane_width = grid.cols() as f32 * cell_width;
             // Text never spills outside its own pane.
@@ -394,7 +403,7 @@ impl Renderer {
             buffer.shape_until_scroll(&mut self.font_system, false);
             placements.push((
                 buffers.len(),
-                run.col as f32 * cell_width,
+                pad + run.col as f32 * cell_width,
                 run.row as f32 * line_height,
                 window_bounds,
             ));
@@ -559,8 +568,9 @@ fn measure_cell_width(font_system: &mut FontSystem, metrics: Metrics, family: Fa
 }
 
 /// Convert a logical window size into a terminal grid size.
-pub fn grid_size(size: PhysicalSize<u32>, cell: (f32, f32)) -> (u16, u16) {
-    let cols = ((size.width as f32 / cell.0.max(1.0)).floor() as u32).clamp(1, u16::MAX as u32);
+pub fn grid_size(size: PhysicalSize<u32>, cell: (f32, f32), pad: f32) -> (u16, u16) {
+    let width = (size.width as f32 - 2.0 * pad).max(0.0);
+    let cols = ((width / cell.0.max(1.0)).floor() as u32).clamp(1, u16::MAX as u32);
     let rows = ((size.height as f32 / cell.1.max(1.0)).floor() as u32).clamp(1, u16::MAX as u32);
     (cols as u16, rows as u16)
 }
@@ -681,5 +691,16 @@ mod recovery_tests {
         assert!(should_retry(MAX_FRAME_RETRIES));
         assert!(!should_retry(MAX_FRAME_RETRIES + 1));
         assert!(!should_retry(0));
+    }
+
+    #[test]
+    fn the_margin_takes_columns_from_both_sides() {
+        let size = PhysicalSize::new(800, 400);
+        assert_eq!(grid_size(size, (10.0, 20.0), 0.0), (80, 20));
+        assert_eq!(grid_size(size, (10.0, 20.0), 20.0), (76, 20));
+        assert_eq!(
+            grid_size(PhysicalSize::new(10, 10), (10.0, 20.0), 30.0).0,
+            1
+        );
     }
 }

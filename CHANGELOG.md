@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The tab bar is always visible, even with a single tab, and ends with a `+`
+  button that opens a new tab.
+- The window keeps a margin of two columns on each side of the terminal. The
+  pointer position, the grid size and the drawing all account for it.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

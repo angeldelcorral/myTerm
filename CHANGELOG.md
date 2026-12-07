@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A tab shows what its terminal reports: the title a program sets (OSC 0/2),
+  else the working directory (OSC 7, or the shell's directory on Linux), else
+  the shell's name.
+
+### Changed
+
+- The tab bar is four rows tall, twice as before, and tab labels can be longer.
+
 ## [0.4.3] - 2026-12-07
 
 ### Changed

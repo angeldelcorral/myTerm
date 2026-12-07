@@ -145,6 +145,11 @@ impl PtySession {
         self.rows
     }
 
+    /// The child's process id, when the platform exposes one.
+    pub fn process_id(&self) -> Option<u32> {
+        self.child.process_id()
+    }
+
     /// Non-blocking check for child exit.
     pub fn try_wait(&mut self) -> Option<portable_pty::ExitStatus> {
         self.child.try_wait().ok().flatten()

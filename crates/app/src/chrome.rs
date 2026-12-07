@@ -14,10 +14,10 @@ const TAB_FILL: (u8, u8, u8) = (0x31, 0x32, 0x44);
 /// The button after the last tab that opens a new one.
 const NEW_TAB: &str = "  +  ";
 /// Longest tab label, in characters.
-const MAX_LABEL: usize = 16;
+const MAX_LABEL: usize = 28;
 
 /// Height of the tab bar, in rows. The label sits in the middle of it.
-pub const BAR_ROWS: u16 = 2;
+pub const BAR_ROWS: u16 = 4;
 
 /// A tab's text: its number counting from 1 and its label, with room around.
 fn tab_text(index: usize, label: &str) -> String {
@@ -227,8 +227,15 @@ mod tests {
 
     #[test]
     fn a_long_label_is_cut_with_an_ellipsis() {
-        let runs = tab_bar(80, &labels(&["a-very-long-shell-name-indeed"]), 0);
-        assert_eq!(runs[0].text, format!("  1 {}\u{2026}  ", "a-very-long-she"));
+        let runs = tab_bar(
+            80,
+            &labels(&["/home/user/projects/a-very-long-directory-name"]),
+            0,
+        );
+        assert_eq!(
+            runs[0].text,
+            format!("  1 {}\u{2026}  ", "/home/user/projects/a-very-")
+        );
     }
 
     #[test]

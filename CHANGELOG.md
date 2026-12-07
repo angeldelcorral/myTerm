@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Help screen (`F1` or `Ctrl+Shift+H`): where `config.toml` lives and every
+  shortcut for the current platform.
+- The interactive installer now guides a first install through the shell: it
+  detects the OS and offers only what fits, asks which shell to use, whether to
+  make it the login shell, whether to install a prompt framework (oh-my-bash,
+  oh-my-zsh, oh-my-posh), whether to carry the aliases and exports of `~/.bashrc`
+  over to `~/.zshrc` when switching to zsh, and whether to back up the shell
+  files under a name you choose. A summary comes last and nothing runs until it
+  is confirmed; every step can go back or be skipped, and skipping keeps the
+  existing configuration. Updates, `--yes`, `--dry-run` and `--uninstall` are
+  unchanged.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

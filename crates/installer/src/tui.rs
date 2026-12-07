@@ -10,6 +10,8 @@ use ratatui::Frame;
 use crate::cli;
 use crate::payload::PayloadError;
 use crate::plan::{self, Env, Os, Outcome, Payload};
+use crate::shellsetup;
+use crate::wizard::{self, Flow, Inputs, Step, Wizard};
 
 /// What the user pressed, reduced to what the installer cares about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +23,9 @@ pub enum Key {
     Back,
     /// Ctrl-C: leave from anywhere.
     Quit,
+    /// A typed character; only produced while a text field is being edited.
+    Char(char),
+    Backspace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +59,8 @@ impl MenuItem {
 pub enum Screen {
     Menu,
     Confirm(Task),
+    /// The guided shell setup that comes before a first install.
+    Wizard(Box<Wizard>),
     /// Lines to show, and whether the operation succeeded.
     Result {
         lines: Vec<String>,
@@ -61,12 +68,18 @@ pub enum Screen {
     },
 }
 
+/// Runs one command in the terminal (label, command); `Ok(false)` means it failed.
+pub type CmdRunner = Box<dyn FnMut(&str, &str) -> std::io::Result<bool>>;
+
 pub struct Model {
     pub env: Env,
     pub payload: Result<Payload, PayloadError>,
     pub screen: Screen,
     pub selected: usize,
     pub quit: bool,
+    /// When set, a first install starts with the guided shell setup.
+    pub wizard: Option<Inputs>,
+    pub runner: CmdRunner,
 }
 
 impl Model {
@@ -77,6 +90,8 @@ impl Model {
             screen: Screen::Menu,
             selected: 0,
             quit: false,
+            wizard: None,
+            runner: Box::new(shell_runner),
         }
     }
 
@@ -103,6 +118,17 @@ impl Model {
             self.quit = true;
             return;
         }
+        if let Screen::Wizard(wizard) = &mut self.screen {
+            match wizard.update(key) {
+                Flow::Stay => {}
+                Flow::Leave => {
+                    self.screen = Screen::Menu;
+                    self.selected = 0;
+                }
+                Flow::Confirm => self.screen = self.run_wizard(),
+            }
+            return;
+        }
         match self.screen.clone() {
             Screen::Menu => self.update_menu(key),
             Screen::Confirm(task) => match key {
@@ -111,14 +137,54 @@ impl Model {
                     self.screen = Screen::Menu;
                     self.selected = 0;
                 }
-                Key::Up | Key::Down => {}
-                Key::Quit => unreachable!("handled above"),
+                _ => {}
             },
+            Screen::Wizard(_) => unreachable!("handled above"),
             Screen::Result { .. } => {
                 if matches!(key, Key::Enter | Key::Back) {
                     self.quit = true;
                 }
             }
+        }
+    }
+
+    /// True while a text field is being edited, so letters are text, not commands.
+    pub fn typing(&self) -> bool {
+        matches!(&self.screen, Screen::Wizard(w) if w.is_typing())
+    }
+
+    /// True when this key will run commands in the terminal, which needs the
+    /// interactive screen to step aside first.
+    pub fn will_run_commands(&self, key: Key) -> bool {
+        key == Key::Enter
+            && matches!(&self.screen, Screen::Wizard(w)
+                if w.step == Step::Summary && w.extras().runs_commands())
+    }
+
+    /// Install myTerm, then apply what the setup chose.
+    fn run_wizard(&mut self) -> Screen {
+        let Screen::Wizard(wizard) = &self.screen else {
+            return self.screen.clone();
+        };
+        let extras = wizard.extras();
+        let Screen::Result { mut lines, ok } = self.run_install() else {
+            unreachable!("run_install always returns a result");
+        };
+        if !ok || extras.is_empty() {
+            return Screen::Result { lines, ok };
+        }
+        let inputs = wizard.inputs().clone();
+        let (more, extras_ok) = shellsetup::apply(
+            &extras,
+            &inputs.home,
+            &inputs.config_path,
+            &mut *self.runner,
+        );
+        lines.push(String::new());
+        lines.extend(more);
+        Screen::Result {
+            lines,
+            ok: extras_ok,
         }
     }
 
@@ -130,11 +196,18 @@ impl Model {
             Key::Up => self.selected = (self.selected + count - 1) % count,
             Key::Back => self.quit = true,
             Key::Enter => match items[self.selected.min(count - 1)] {
-                MenuItem::Install { .. } => self.screen = Screen::Confirm(Task::Install),
+                MenuItem::Install { update } => {
+                    self.screen = match (&self.wizard, update) {
+                        (Some(inputs), false) => {
+                            Screen::Wizard(Box::new(Wizard::new(inputs.clone())))
+                        }
+                        _ => Screen::Confirm(Task::Install),
+                    }
+                }
                 MenuItem::Uninstall => self.screen = Screen::Confirm(Task::Uninstall),
                 MenuItem::Quit => self.quit = true,
             },
-            Key::Quit => unreachable!("handled above"),
+            _ => {}
         }
     }
 
@@ -206,6 +279,11 @@ fn failure(message: String) -> Screen {
 /// Map a terminal key event to a [`Key`]. Releases are ignored (Windows
 /// reports them); repeats count as presses so a held arrow keeps moving.
 pub fn key_from(event: KeyEvent) -> Option<Key> {
+    key_from_typing(event, false)
+}
+
+/// Like [`key_from`]; while `typing`, letters are text instead of commands.
+pub fn key_from_typing(event: KeyEvent, typing: bool) -> Option<Key> {
     if event.kind == KeyEventKind::Release {
         return None;
     }
@@ -213,6 +291,8 @@ pub fn key_from(event: KeyEvent) -> Option<Key> {
     match event.code {
         KeyCode::Char('c') if ctrl => Some(Key::Quit),
         _ if ctrl => None,
+        KeyCode::Char(c) if typing => Some(Key::Char(c)),
+        KeyCode::Backspace if typing => Some(Key::Backspace),
         KeyCode::Enter => Some(Key::Enter),
         KeyCode::Up | KeyCode::Char('k') => Some(Key::Up),
         KeyCode::Down | KeyCode::Char('j') => Some(Key::Down),
@@ -261,6 +341,16 @@ pub fn draw(frame: &mut Frame, model: &Model) {
             confirm_lines(model, *task, body.height as usize),
             "Enter confirm  Esc back",
         ),
+        Screen::Wizard(wizard) => (
+            wizard_lines(wizard),
+            if wizard.is_typing() {
+                "Type the name  Enter accept  Esc back"
+            } else if wizard.step == Step::Summary {
+                "Enter start the installation  Esc back"
+            } else {
+                "Up/Down move  Enter select  Esc back"
+            },
+        ),
         Screen::Result { lines, ok } => (
             result_lines(lines, *ok, body.height as usize),
             "Enter close",
@@ -276,6 +366,52 @@ pub fn draw(frame: &mut Frame, model: &Model) {
         Paragraph::new(Span::styled(hint, Style::new().fg(CYAN))).alignment(Alignment::Center),
         footer,
     );
+}
+
+fn wizard_lines(wizard: &Wizard) -> Vec<Line<'static>> {
+    let (title, question) = wizard.heading();
+    let mut lines = vec![
+        Line::styled(title, Style::new().fg(ACCENT).bold()),
+        Line::from(question),
+        Line::from(""),
+    ];
+    match wizard.step {
+        Step::Summary => {
+            lines.extend(wizard.summary().into_iter().map(Line::from));
+            lines.push(Line::from(""));
+            lines.push(Line::styled(
+                "myTerm itself is installed first, then these steps run in order.",
+                Style::new().dim(),
+            ));
+        }
+        Step::BackupName => {
+            lines.push(Line::styled(
+                format!("> {}_", wizard.name),
+                Style::new().fg(ACCENT).bold(),
+            ));
+            if let Some(error) = &wizard.error {
+                lines.push(Line::styled(error.clone(), Style::new().fg(Color::Red)));
+            }
+        }
+        _ => {
+            for (index, row) in wizard.options().iter().enumerate() {
+                let marker = if index == wizard.cursor { ">" } else { " " };
+                let style = if !row.enabled {
+                    Style::new().dim()
+                } else if index == wizard.cursor {
+                    Style::new().fg(ACCENT).bold()
+                } else {
+                    Style::new()
+                };
+                lines.push(Line::styled(format!("{marker} {}", row.label), style));
+                lines.push(Line::styled(
+                    format!("    {}", row.detail),
+                    Style::new().dim(),
+                ));
+            }
+        }
+    }
+    lines
 }
 
 fn menu_lines(model: &Model) -> Vec<Line<'static>> {
@@ -400,10 +536,26 @@ fn result_lines(lines: &[String], ok: bool, height: usize) -> Vec<Line<'static>>
     out
 }
 
+/// Run a command the way the user would type it, with the real terminal.
+pub fn shell_runner(label: &str, command: &str) -> std::io::Result<bool> {
+    println!("\n==> {label}\n$ {command}\n");
+    let mut process = if cfg!(windows) {
+        let mut p = std::process::Command::new("powershell");
+        p.args(["-NoProfile", "-Command", command]);
+        p
+    } else {
+        let mut p = std::process::Command::new("sh");
+        p.args(["-c", command]);
+        p
+    };
+    Ok(process.status()?.success())
+}
+
 /// Run the interactive installer until the user leaves it.
 pub fn run(env: Env, payload: Result<Payload, PayloadError>) -> std::io::Result<()> {
     let mut terminal = ratatui::init();
     let mut model = Model::new(env, payload);
+    model.wizard = Some(wizard::detect(&model.env));
     let result = event_loop(&mut terminal, &mut model);
     ratatui::restore();
     result
@@ -413,8 +565,19 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, model: &mut Model) -> std
     while !model.quit {
         terminal.draw(|frame| draw(frame, model))?;
         if let Event::Key(event) = event::read()? {
-            if let Some(key) = key_from(event) {
+            if let Some(key) = key_from_typing(event, model.typing()) {
+                // Commands print and may ask for a password: give them the
+                // plain terminal, then come back to the interactive screen.
+                let plain = model.will_run_commands(key);
+                if plain {
+                    ratatui::restore();
+                }
                 model.update(key);
+                if plain {
+                    println!("\nPress Enter to go back to the installer...");
+                    let _ = std::io::stdin().read_line(&mut String::new());
+                    *terminal = ratatui::init();
+                }
             }
         }
     }
@@ -732,5 +895,134 @@ mod tests {
             !quit.contains('>'),
             "only the selected item is marked: {quit:?}"
         );
+    }
+
+    // ---- guided shell setup ----
+
+    fn wizard_inputs(home: &Path) -> Inputs {
+        Inputs {
+            os: myterm_core::setup::TargetOs::Linux,
+            home: home.to_path_buf(),
+            config_path: home.join(".config/myterm/config.toml"),
+            current_shell: "bash".into(),
+            shells: vec!["bash".into(), "zsh".into()],
+            items: Vec::new(),
+            stamp: "20261207".into(),
+        }
+    }
+
+    fn wizard_model(home: &Path) -> Model {
+        let mut m = model(home);
+        m.wizard = Some(wizard_inputs(home));
+        m
+    }
+
+    #[test]
+    fn a_first_install_opens_the_shell_setup_and_back_returns_to_the_menu() {
+        let h = home();
+        let mut m = wizard_model(&h);
+        press(&mut m, &[Key::Enter]);
+        assert!(matches!(m.screen, Screen::Wizard(_)));
+        assert!(screen_text(&m).contains("Which shell do you want to use in myTerm?"));
+        press(&mut m, &[Key::Back]);
+        assert_eq!(m.screen, Screen::Menu);
+        assert!(!h.join(".local/bin/myterm").exists());
+    }
+
+    #[test]
+    fn without_the_setup_the_install_flow_is_unchanged() {
+        let h = home();
+        let mut m = model(&h);
+        press(&mut m, &[Key::Enter]);
+        assert_eq!(m.screen, Screen::Confirm(Task::Install));
+    }
+
+    #[test]
+    fn an_update_skips_the_shell_setup() {
+        let h = home();
+        let mut m = wizard_model(&h);
+        press(&mut m, &[Key::Enter, Key::Enter]); // open the setup, keep bash: summary
+        assert!(matches!(m.screen, Screen::Wizard(_)));
+        press(&mut m, &[Key::Enter]); // install
+        let mut again = wizard_model(&h);
+        assert!(again.installed_files() > 0);
+        press(&mut again, &[Key::Enter]);
+        assert_eq!(again.screen, Screen::Confirm(Task::Install));
+    }
+
+    #[test]
+    fn keeping_everything_installs_myterm_and_leaves_shell_files_alone() {
+        let h = home();
+        std::fs::write(h.join(".bashrc"), "alias a=b\n").unwrap();
+        let mut m = wizard_model(&h);
+        press(&mut m, &[Key::Enter, Key::Enter]); // keep bash; no frameworks to offer
+        let summary = screen_text(&m);
+        assert!(summary.contains("will not be touched"), "{summary}");
+        press(&mut m, &[Key::Enter]);
+        match &m.screen {
+            Screen::Result { ok, .. } => assert!(ok),
+            other => panic!("{other:?}"),
+        }
+        assert!(h.join(".local/bin/myterm").exists());
+        assert_eq!(
+            std::fs::read_to_string(h.join(".bashrc")).unwrap(),
+            "alias a=b\n"
+        );
+        assert!(!h.join(".config/myterm/backups").exists());
+    }
+
+    #[test]
+    fn switching_shell_backs_up_migrates_and_saves_the_choice() {
+        let h = home();
+        std::fs::write(h.join(".bashrc"), "alias ll='ls -la'\n").unwrap();
+        let mut m = wizard_model(&h);
+        let ran = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let log = ran.clone();
+        m.runner = Box::new(move |label, _| {
+            log.borrow_mut().push(label.to_string());
+            Ok(true)
+        });
+        // zsh, login shell yes, (no frameworks), migrate yes, backup yes, default name.
+        press(
+            &mut m,
+            &[
+                Key::Enter,
+                Key::Down,
+                Key::Enter,
+                Key::Down,
+                Key::Enter,
+                Key::Enter,
+                Key::Enter,
+                Key::Enter,
+            ],
+        );
+        assert!(m.will_run_commands(Key::Enter), "{}", screen_text(&m));
+        press(&mut m, &[Key::Enter]);
+        match &m.screen {
+            Screen::Result { ok, lines } => assert!(ok, "{lines:?}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(*ran.borrow(), vec!["Make zsh the login shell"]);
+        let backup = h.join(".config/myterm/backups/shell-backup-20261207/.bashrc");
+        assert!(backup.is_file());
+        let zshrc = std::fs::read_to_string(h.join(".zshrc")).unwrap();
+        assert!(zshrc.contains("alias ll='ls -la'"));
+        let config = std::fs::read_to_string(h.join(".config/myterm/config.toml")).unwrap();
+        assert!(config.contains("shell = \"zsh\""));
+    }
+
+    #[test]
+    fn letters_are_text_only_while_a_field_is_being_edited() {
+        let q = |typing| {
+            key_from_typing(
+                event(KeyCode::Char('q'), KeyModifiers::NONE, KeyEventKind::Press),
+                typing,
+            )
+        };
+        assert_eq!(q(false), Some(Key::Back));
+        assert_eq!(q(true), Some(Key::Char('q')));
+        let backspace = event(KeyCode::Backspace, KeyModifiers::NONE, KeyEventKind::Press);
+        assert_eq!(key_from_typing(backspace, true), Some(Key::Backspace));
+        assert_eq!(key_from(backspace), None);
     }
 }

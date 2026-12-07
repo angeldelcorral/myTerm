@@ -85,6 +85,16 @@ curl -fsSL https://raw.githubusercontent.com/angeldelcorral/myTerm/main/install.
 [latest release](https://github.com/angeldelcorral/myTerm/releases/latest) and
 run it.
 
+On a first install, the interactive screen first walks you through your shell,
+and only shows what fits your system: which shell to use, whether to make it your
+login shell, whether to install oh-my-bash / oh-my-zsh / oh-my-posh, whether to
+carry the `alias` and `export` lines of `~/.bashrc` over to `~/.zshrc` (when
+switching to zsh; `~/.bashrc` is not changed), and whether to keep a backup of
+your shell files under a name you choose (`~/.config/myterm/backups/<name>`).
+A summary comes last and nothing runs before you confirm it. `Esc` goes back a
+step and every question has a skip option that leaves your configuration as it
+is. Updates and the unattended flags (`--yes`, `--dry-run`) skip this guide.
+
 What it installs, for the current user only (no admin rights):
 
 | System  | Result |
@@ -190,6 +200,8 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   and shell and lets you press `S` (choose a shell), `I` (set up shell tools) or
   `Enter` (continue). Dismissing it creates a minimal `config.toml` (a comment
   only, so defaults are not frozen) and it never appears again.
+- Help screen: press `F1` (or `Ctrl+Shift+H`). It shows where `config.toml` lives and every
+  shortcut for your platform; `Esc`, `Enter` or `F1` closes it.
 - Set-up menu: press `Ctrl+Shift+I`. It detects your OS and current shell and
   offers only what fits: bash + oh-my-bash and zsh + oh-my-zsh on Linux/macOS,
   oh-my-posh (works on every OS) and, on Windows, PowerShell 7 + oh-my-posh

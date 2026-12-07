@@ -47,6 +47,8 @@ struct App {
     setup: Option<SetupMenu>,
     /// First-run welcome screen; it takes all keyboard input while shown.
     welcome: bool,
+    /// Help screen (settings location and shortcuts); takes all keyboard input.
+    help: bool,
     /// The update notice; it takes all keyboard input while shown.
     update: Option<UpdatePrompt>,
     /// The release the notice is about, kept to download it.
@@ -82,6 +84,7 @@ impl App {
             picker: None,
             setup: None,
             welcome: false,
+            help: false,
             update: None,
             update_found: None,
             update_waiting: None,
@@ -157,7 +160,12 @@ impl App {
 
     /// Show a release found while another screen was open, once none is.
     fn show_waiting_update(&mut self) {
-        if self.welcome || self.picker.is_some() || self.setup.is_some() || self.update.is_some() {
+        if self.welcome
+            || self.help
+            || self.picker.is_some()
+            || self.setup.is_some()
+            || self.update.is_some()
+        {
             return;
         }
         if let Some(found) = self.update_waiting.take() {
@@ -277,9 +285,29 @@ impl App {
         self.request_redraw();
     }
 
+    /// Open the help screen, or close it when already open.
+    fn toggle_help(&mut self) {
+        self.picker = None;
+        self.setup = None;
+        self.help = !self.help;
+        self.request_redraw();
+    }
+
+    /// Handle a key on the help screen. Every key is consumed.
+    fn on_help_key(&mut self, event: &KeyEvent) {
+        if matches!(
+            event.logical_key,
+            Key::Named(NamedKey::Enter | NamedKey::Escape | NamedKey::F1)
+        ) {
+            self.help = false;
+        }
+        self.request_redraw();
+    }
+
     /// Open the install menu, or close it when already open.
     fn toggle_setup(&mut self) {
         self.picker = None;
+        self.help = false;
         if self.setup.take().is_none() {
             self.setup = Some(SetupMenu::detect(&self.config.resolved_shell()));
         }
@@ -324,6 +352,7 @@ impl App {
     /// Open the shell menu, or close it when already open.
     fn toggle_picker(&mut self) {
         self.setup = None;
+        self.help = false;
         if self.picker.take().is_none() {
             let current = self.config.resolved_shell();
             self.picker = Some(ShellPicker::new(Config::available_shells(), &current));
@@ -566,6 +595,14 @@ impl App {
                 rows,
             ));
         }
+        if self.help {
+            return Some(myterm_core::help::render(
+                cfg!(target_os = "macos"),
+                &Config::default_path().display().to_string(),
+                cols,
+                rows,
+            ));
+        }
         match (&self.setup, &self.picker) {
             (Some(menu), _) => Some(menu.render(cols, rows)),
             (None, Some(picker)) => Some(picker.render(cols, rows)),
@@ -666,6 +703,17 @@ impl App {
             self.on_update_key(event);
             return;
         }
+        let help_chord =
+            ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'h');
+        if (help_chord || matches!(event.logical_key, Key::Named(NamedKey::F1))) && !event.repeat {
+            self.toggle_help();
+            return;
+        }
+        if self.help {
+            self.on_help_key(event);
+            self.show_waiting_update();
+            return;
+        }
         if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'u') {
             if self.picker.is_none() && self.setup.is_none() && !event.repeat {
                 updater::spawn_check(self.proxy.clone(), true);
@@ -733,7 +781,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::UpdateFound(found) => {
                 if self.update.is_some() {
                     // Already looking at an update screen; leave it alone.
-                } else if self.welcome || self.picker.is_some() || self.setup.is_some() {
+                } else if self.welcome || self.help || self.picker.is_some() || self.setup.is_some()
+                {
                     self.update_waiting = Some(*found);
                 } else {
                     self.show_update(*found);

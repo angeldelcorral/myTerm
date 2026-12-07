@@ -31,7 +31,7 @@ pub fn render(os: &str, shell: &str, config_path: &str, cols: usize, rows: usize
     write_line(
         &mut grid,
         8,
-        "You can open these any time: Ctrl+Shift+S (shell), Ctrl+Shift+I (tools).",
+        "Any time: Ctrl+Shift+S (shell), Ctrl+Shift+I (tools), F1 (help and shortcuts).",
         dim_attrs(),
     );
     write_wrapped(

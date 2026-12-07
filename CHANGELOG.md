@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tabs and split panes with keyboard shortcuts (Cmd on macOS, Ctrl+Shift
+  elsewhere): new and close tab, next and previous tab, tab by number, split
+  side by side or stacked, move focus and resize between panes. The tab bar
+  shows only with more than one tab. The shell picker now applies to the
+  focused pane.
 - `myterm-installer`: a self-contained TUI installer that embeds myTerm and its
   icon (Linux `~/.local`, macOS `.app` bundle, Windows with a Start Menu
   shortcut), with `--yes`, `--dry-run`, `--uninstall` and `--prefix`, backups of

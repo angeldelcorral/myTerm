@@ -197,9 +197,30 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   terminal so they run in plain sight and Ctrl+C stops them. myTerm downloads and
   edits nothing itself.
 - Shell picker: press `Ctrl+Shift+S`, choose with Up/Down and Enter (Esc cancels)
-  to restart the session with another shell. The choice is saved as `shell` in
+  to restart the focused pane with another shell. The choice is saved as `shell` in
   `config.toml` (other keys and comments are preserved), so it applies on the
   next launch too.
+
+- Tabs and split panes, all from the keyboard. Each tab and each pane runs its
+  own shell. The tab bar appears only when there is more than one tab, so a
+  single pane looks exactly as before.
+
+  | Action | Linux / Windows | macOS |
+  | ------ | --------------- | ----- |
+  | New tab | `Ctrl+Shift+T` | `Cmd+T` |
+  | Close the focused pane (the last pane closes its tab) | `Ctrl+Shift+W` | `Cmd+W` |
+  | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (also `Ctrl+PageDown` / `Ctrl+PageUp`) | `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Cmd+Shift+]` / `Cmd+Shift+[` |
+  | Go to tab 1-9 | `Alt+1` ... `Alt+9` | `Cmd+1` ... `Cmd+9` |
+  | Split side by side | `Ctrl+Shift+D` | `Cmd+D` |
+  | Split stacked | `Ctrl+Shift+E` | `Cmd+Shift+D` |
+  | Move focus between panes | `Ctrl+Shift+Arrows` | `Cmd+Alt+Arrows` |
+  | Resize the focused pane | `Ctrl+Shift+Alt+Arrows` | `Cmd+Ctrl+Arrows` |
+
+  Only these combinations are taken: everything else, including `Ctrl+T`,
+  `Ctrl+W`, `Ctrl+D` and `Ctrl+Arrows`, still reaches the program in the
+  terminal. A pane that is too small is not split. When a shell exits, only its
+  pane closes; the last pane closes the window. Mouse support for tabs and
+  panes is not implemented yet.
 
 ## Roadmap
 
@@ -207,7 +228,6 @@ Planned, not yet implemented:
 
 - Alternate screen, mouse reporting and bracketed paste.
 - Text selection, copy/paste and scrollback navigation.
-- Tabs and split panes.
 - **Automatic prompt activation.** After installing oh-my-posh or oh-my-zsh you
   still add the init line to your shell profile yourself; the menu tells you
   which one.

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use glyphon::{
     Attrs, Buffer, Cache, Color as GpuColor, Family, FontSystem, Metrics, Resolution, Shaping,
-    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
+    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
 };
 use myterm_core::config::{FontConfig, ThemeConfig};
 use myterm_core::{Attrs as CellAttrs, Color as CellColor, Grid};
@@ -346,6 +346,7 @@ impl Renderer {
                     let run_width = (pane_width - start as f32 * cell_width).max(1.0);
 
                     let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
+                    buffer.set_wrap(Wrap::None);
                     buffer.set_size(Some(run_width), Some(line_height));
                     let attrs = Attrs::new().family(family).color(color);
                     buffer.set_text(&text, &attrs, Shaping::Advanced, None);
@@ -381,6 +382,9 @@ impl Renderer {
         for run in runs {
             let width = (run.text.chars().count() as f32 * cell_width).max(1.0);
             let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
+            // A line of box-drawing glyphs can measure a hair wider than its
+            // cells; wrapping would drop its last glyph on the row below.
+            buffer.set_wrap(Wrap::None);
             buffer.set_size(Some(width), Some(line_height));
             let mut attrs = Attrs::new().family(family).color(to_gpu_color(run.color));
             if run.bold {

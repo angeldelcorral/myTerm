@@ -17,7 +17,7 @@ This document explains how myTerm is put together and why.
 
 | Crate | Kind | Responsibility |
 |-------|------|----------------|
-| `myterm-core` | library | VT/ANSI parsing, screen grid, scrollback, PTY session, config |
+| `myterm-core` | library | VT/ANSI parsing, screen grid, scrollback, PTY session, config, pane layout and tabs |
 | `myterm-installer` | binary + library | install planner, embedded payload, text and TUI front ends |
 | `myterm` | binary | window, GPU surface, text rendering, input handling |
 
@@ -46,8 +46,28 @@ tested and that any future frontend (TUI, web, mobile) could reuse.
 1. Keyboard input is encoded to terminal byte sequences and written to the PTY.
 2. A dedicated reader thread pulls child output, feeds `VtParser`, and sends a
    `UserEvent::Wake` through the `winit` event loop proxy.
-3. On `RedrawRequested`, the app clones a grid snapshot and hands it to the
-   renderer, which paints it and the cursor.
+3. On `RedrawRequested`, the app clones a grid snapshot of every visible pane
+   and hands them to the renderer, each at its cell offset, which paints them,
+   the cursor of the focused pane, and the tab bar and dividers.
+
+## Tabs and panes
+
+`myterm-core::tabs::Tabs` is an ordered list of `layout::Layout`s, one per tab.
+A `Layout` is a binary tree of splits that divides a rectangle of cells (a
+divider costs one cell) and answers where each pane goes, which neighbour a
+direction reaches, and how a resize moves a divider. Both are pure data and
+arithmetic with no sessions in them, so they are tested headlessly.
+
+`Tabs` hands out pane ids that are unique across tabs. The app keeps
+`HashMap<PaneId, Terminal>` beside it: one PTY and one `VtParser` per pane.
+Session ids are separate from pane ids, so a session replaced by a shell switch
+or killed from the keyboard is told apart when its `UserEvent::Exit` arrives.
+
+`app::shortcuts::action_for` is a pure table from key, modifiers and platform to
+an `Action`; any key it does not list is encoded for the program as before.
+`app::chrome` turns the tab labels and dividers into text runs, so the renderer
+needs no drawing primitive beyond text. The tab bar takes one row and exists only
+with more than one tab.
 
 ## The core
 

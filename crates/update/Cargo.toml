@@ -1,0 +1,20 @@
+[package]
+name = "myterm-update"
+description = "Looks up, downloads and hands over new myTerm releases"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+name = "myterm_update"
+path = "src/lib.rs"
+
+[dependencies]
+myterm-core = { path = "../core" }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }

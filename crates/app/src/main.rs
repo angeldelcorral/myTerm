@@ -616,8 +616,9 @@ impl App {
             return;
         }
         if let Some(terminal) = self.focused_terminal() {
+            let bracketed = terminal.modes().bracketed_paste;
             terminal.typed();
-            terminal.write(&bytes);
+            terminal.write(&clipboard::bracket(bytes, bracketed));
         }
     }
 
@@ -804,7 +805,10 @@ impl App {
         }
 
         let text = event.text.as_ref().map(|t| t.as_str());
-        if let Some(bytes) = keys::encode(&event.logical_key, text, self.modifiers) {
+        let app_cursor = self
+            .focused_terminal()
+            .is_some_and(|t| t.modes().app_cursor_keys);
+        if let Some(bytes) = keys::encode(&event.logical_key, text, self.modifiers, app_cursor) {
             if let Some(terminal) = self.focused_terminal() {
                 terminal.typed();
                 terminal.write(&bytes);

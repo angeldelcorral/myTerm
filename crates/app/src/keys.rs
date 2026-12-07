@@ -25,6 +25,16 @@ fn csi_letter(letter: char, mods: ModifiersState) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Arrows, Home and End: `ESC [ x`, or `ESC O x` in application cursor mode when
+/// no modifier is held (modified keys keep the `ESC [ 1 ; m x` form).
+fn cursor_letter(letter: char, mods: ModifiersState, application: bool) -> Vec<u8> {
+    if application && modifier_param(mods) == 1 {
+        format!("\x1bO{letter}").into_bytes()
+    } else {
+        csi_letter(letter, mods)
+    }
+}
+
 /// F1-F4 use `ESC O <letter>` unmodified and `ESC [ 1 ; m <letter>` otherwise.
 fn ss3_letter(letter: char, mods: ModifiersState) -> Vec<u8> {
     match modifier_param(mods) {
@@ -34,7 +44,7 @@ fn ss3_letter(letter: char, mods: ModifiersState) -> Vec<u8> {
     .into_bytes()
 }
 
-fn named_key(key: NamedKey, mods: ModifiersState) -> Option<Vec<u8>> {
+fn named_key(key: NamedKey, mods: ModifiersState, app: bool) -> Option<Vec<u8>> {
     Some(match key {
         NamedKey::Enter => b"\r".to_vec(),
         NamedKey::Backspace => b"\x7f".to_vec(),
@@ -43,12 +53,12 @@ fn named_key(key: NamedKey, mods: ModifiersState) -> Option<Vec<u8>> {
         NamedKey::Escape => b"\x1b".to_vec(),
         NamedKey::Space if mods.control_key() => vec![0],
         NamedKey::Space => b" ".to_vec(),
-        NamedKey::ArrowUp => csi_letter('A', mods),
-        NamedKey::ArrowDown => csi_letter('B', mods),
-        NamedKey::ArrowRight => csi_letter('C', mods),
-        NamedKey::ArrowLeft => csi_letter('D', mods),
-        NamedKey::Home => csi_letter('H', mods),
-        NamedKey::End => csi_letter('F', mods),
+        NamedKey::ArrowUp => cursor_letter('A', mods, app),
+        NamedKey::ArrowDown => cursor_letter('B', mods, app),
+        NamedKey::ArrowRight => cursor_letter('C', mods, app),
+        NamedKey::ArrowLeft => cursor_letter('D', mods, app),
+        NamedKey::Home => cursor_letter('H', mods, app),
+        NamedKey::End => cursor_letter('F', mods, app),
         NamedKey::Insert => tilde(2, mods),
         NamedKey::Delete => tilde(3, mods),
         NamedKey::PageUp => tilde(5, mods),
@@ -84,11 +94,17 @@ pub fn control_code(ch: char) -> Option<u8> {
 }
 
 /// Bytes to send to the child for a key press, or `None` when the key has no
-/// terminal encoding. `text` is the text the key produced, if any.
-pub fn encode(key: &Key, text: Option<&str>, mods: ModifiersState) -> Option<Vec<u8>> {
+/// terminal encoding. `text` is the text the key produced, if any, and
+/// `app_cursor` is the program's application cursor keys mode.
+pub fn encode(
+    key: &Key,
+    text: Option<&str>,
+    mods: ModifiersState,
+    app_cursor: bool,
+) -> Option<Vec<u8>> {
     match key {
         Key::Named(named) => {
-            named_key(*named, mods).or_else(|| text.map(|t| t.as_bytes().to_vec()))
+            named_key(*named, mods, app_cursor).or_else(|| text.map(|t| t.as_bytes().to_vec()))
         }
         Key::Character(chars) => {
             let first = chars.chars().next()?;
@@ -126,11 +142,11 @@ mod tests {
     const NONE: ModifiersState = ModifiersState::empty();
 
     fn named(key: NamedKey, mods: ModifiersState) -> Option<Vec<u8>> {
-        encode(&Key::Named(key), None, mods)
+        encode(&Key::Named(key), None, mods, false)
     }
 
     fn ch(c: &str, mods: ModifiersState) -> Option<Vec<u8>> {
-        encode(&Key::Character(c.into()), Some(c), mods)
+        encode(&Key::Character(c.into()), Some(c), mods, false)
     }
 
     #[test]
@@ -197,5 +213,23 @@ mod tests {
         // Windows reports AltGr as Ctrl+Alt; "@" on a Spanish layout must stay "@".
         let mods = ModifiersState::CONTROL | ModifiersState::ALT;
         assert_eq!(ch("@", mods), Some(b"@".to_vec()));
+    }
+
+    #[test]
+    fn application_cursor_mode_changes_unmodified_cursor_keys_only() {
+        let app = |key: NamedKey, mods| encode(&Key::Named(key), None, mods, true);
+        assert_eq!(app(NamedKey::ArrowUp, NONE).unwrap(), b"\x1bOA");
+        assert_eq!(app(NamedKey::ArrowLeft, NONE).unwrap(), b"\x1bOD");
+        assert_eq!(app(NamedKey::Home, NONE).unwrap(), b"\x1bOH");
+        assert_eq!(app(NamedKey::End, NONE).unwrap(), b"\x1bOF");
+        // Modified keys, and keys that are not cursor keys, are as before.
+        assert_eq!(
+            app(NamedKey::ArrowUp, ModifiersState::CONTROL).unwrap(),
+            b"\x1b[1;5A"
+        );
+        assert_eq!(app(NamedKey::PageUp, NONE).unwrap(), b"\x1b[5~");
+        assert_eq!(app(NamedKey::Enter, NONE).unwrap(), b"\r");
+        // And with the mode off the arrows are what they always were.
+        assert_eq!(named(NamedKey::ArrowUp, NONE).unwrap(), b"\x1b[A");
     }
 }

@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
+use myterm_core::modes::TermModes;
 use myterm_core::mouse::MouseModes;
 use myterm_core::selection::Point;
 use myterm_core::{Config, Granularity, Grid, PtySession, ScrollView, Selection, VtParser};
@@ -43,6 +44,8 @@ pub struct Terminal {
     /// How far the pane is scrolled back into its history.
     view: RefCell<ScrollView>,
     selection: Cell<Option<Selection>>,
+    /// Whether the alternate screen was shown when last looked at.
+    was_alt: Cell<bool>,
 }
 
 impl Terminal {
@@ -82,6 +85,7 @@ impl Terminal {
             parser,
             view: RefCell::new(ScrollView::default()),
             selection: Cell::new(None),
+            was_alt: Cell::new(false),
         })
     }
 
@@ -123,14 +127,31 @@ impl Terminal {
         let parser = self.lock();
         let grid = parser.grid();
         let mut view = self.view.borrow_mut();
+        // The screen under a selection or a scrolled view just changed.
+        if self.was_alt.replace(grid.is_alt()) != grid.is_alt() {
+            view.reset();
+            self.selection.set(None);
+        }
         view.sync(grid);
-        grid.view_selected(view.offset(), self.selection.get().as_ref())
+        let (shown, cursor) = grid.view_selected(view.offset(), self.selection.get().as_ref());
+        let cursor = cursor.filter(|_| parser.modes().cursor_visible);
+        (shown, cursor)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VtParser> {
         self.parser
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The other modes the program running here asked for.
+    pub fn modes(&self) -> TermModes {
+        self.lock().modes()
+    }
+
+    /// True while the alternate screen is shown (vim, less, tmux...).
+    pub fn is_alt(&self) -> bool {
+        self.lock().grid().is_alt()
     }
 
     /// The mouse reporting the program running here asked for.

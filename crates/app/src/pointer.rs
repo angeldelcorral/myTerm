@@ -94,6 +94,22 @@ pub fn local(rect: Rect, cell: (u16, u16)) -> (usize, usize) {
     (usize::from(col), usize::from(row))
 }
 
+/// Most arrow presses one turn of the wheel sends to a full-screen program.
+const MAX_WHEEL_ARROWS: u32 = 30;
+
+/// The arrow keys the wheel sends on the alternate screen when the program did
+/// not ask for the mouse: Up for positive `lines` (towards older output), Down
+/// otherwise, in the form the program's cursor key mode expects.
+pub fn wheel_arrows(lines: i32, app_cursor: bool) -> Vec<u8> {
+    let key: &[u8] = match (lines > 0, app_cursor) {
+        (true, false) => b"\x1b[A",
+        (false, false) => b"\x1b[B",
+        (true, true) => b"\x1bOA",
+        (false, true) => b"\x1bOB",
+    };
+    key.repeat(lines.unsigned_abs().min(MAX_WHEEL_ARROWS) as usize)
+}
+
 /// Counts quick clicks on the same cell: one, two (word), three (line).
 #[derive(Debug, Default)]
 pub struct Clicks {
@@ -268,5 +284,16 @@ mod tests {
         assert_eq!(wheel.lines(step(17.0), 20.0), 1);
         assert_eq!(wheel.lines(step(16.0), 20.0), 1);
         assert_eq!(wheel.lines(step(0.0), 0.0), 0);
+    }
+
+    #[test]
+    fn the_wheel_becomes_arrow_keys_in_the_form_the_program_expects() {
+        assert_eq!(wheel_arrows(2, false), b"\x1b[A\x1b[A");
+        assert_eq!(wheel_arrows(-1, false), b"\x1b[B");
+        assert_eq!(wheel_arrows(3, true), b"\x1bOA\x1bOA\x1bOA");
+        assert_eq!(wheel_arrows(-2, true), b"\x1bOB\x1bOB");
+        assert!(wheel_arrows(0, false).is_empty());
+        // A huge flick does not flood the program.
+        assert_eq!(wheel_arrows(1000, false).len(), 3 * 30);
     }
 }

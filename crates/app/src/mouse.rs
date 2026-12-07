@@ -296,6 +296,13 @@ impl App {
             for _ in 0..lines.unsigned_abs().min(MAX_WHEEL_REPORTS) {
                 self.report(pane, kind, local);
             }
+        } else if terminal.is_alt() {
+            // A full-screen program has no history to scroll: act like the
+            // arrow keys it would get from a keyboard (xterm's alternate scroll).
+            let bytes = pointer::wheel_arrows(lines, terminal.modes().app_cursor_keys);
+            if let Some(terminal) = self.sessions.get_mut(&pane) {
+                terminal.write(&bytes);
+            }
         } else {
             terminal.scroll_lines(lines);
             self.request_redraw();

@@ -52,9 +52,35 @@ pub fn paste_bytes(text: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// Wrap a paste for a program that asked for bracketed paste (mode 2004), so it
+/// can tell typed text from pasted text. `paste_bytes` already removed Escape,
+/// so the text cannot contain the closing marker.
+pub fn bracket(bytes: Vec<u8>, bracketed: bool) -> Vec<u8> {
+    if !bracketed {
+        return bytes;
+    }
+    let mut out = b"\x1b[200~".to_vec();
+    out.extend(bytes);
+    out.extend_from_slice(b"\x1b[201~");
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::paste_bytes;
+    use super::{bracket, paste_bytes};
+
+    #[test]
+    fn bracketed_paste_wraps_only_when_asked() {
+        assert_eq!(bracket(b"ls\r".to_vec(), false), b"ls\r");
+        assert_eq!(bracket(b"ls\r".to_vec(), true), b"\x1b[200~ls\r\x1b[201~");
+    }
+
+    #[test]
+    fn pasted_text_cannot_close_the_bracket_early() {
+        let wrapped = bracket(paste_bytes("a\x1b[201~b"), true);
+        assert_eq!(wrapped, b"\x1b[200~a[201~b\x1b[201~");
+        assert_eq!(wrapped.windows(6).filter(|w| *w == b"\x1b[201~").count(), 1);
+    }
 
     #[test]
     fn line_breaks_become_enter() {

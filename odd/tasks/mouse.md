@@ -16,7 +16,7 @@ Branch: `feat/mouse` · Delivery: `ask-on-risk` (no push, tag or release without
 ## Tasks
 
 - [x] T1 — core: mouse modes in the VT parser + report encoding (S5)
-- [ ] T2 — core: scrolled view of the grid, selection and its text (S2, S3)
+- [x] T2 — core: scrolled view of the grid, selection and its text (S2, S3)
 - [ ] T3 — app: clipboard (new dependency), copy/paste shortcuts, per-pane view state (S2, S3) — Risk: item 5 (dependency)
 - [ ] T4 — app: mouse events: tabs, panes, dividers, wheel, selection, reporting (S2-S5)
 - [ ] T5 — docs and live check (S6)

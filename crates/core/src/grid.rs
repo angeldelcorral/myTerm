@@ -11,6 +11,10 @@ pub struct Grid {
     rows: usize,
     scrollback_capacity: usize,
     scrollback: VecDeque<Vec<Cell>>,
+    /// Absolute number of the oldest line kept in `scrollback`. Every line has a
+    /// number that never changes while it exists: scrollback index `i` is
+    /// `base_line + i`, and screen row `r` is `base_line + scrollback.len() + r`.
+    base_line: u64,
     screen: Vec<Vec<Cell>>,
     cursor_row: usize,
     cursor_col: usize,
@@ -30,6 +34,7 @@ impl Grid {
             rows,
             scrollback_capacity: scrollback,
             scrollback: VecDeque::new(),
+            base_line: 0,
             screen,
             cursor_row: 0,
             cursor_col: 0,
@@ -95,11 +100,95 @@ impl Grid {
             rows: self.rows,
             scrollback_capacity: self.scrollback_capacity,
             scrollback: VecDeque::new(),
+            base_line: self.base_line + self.scrollback.len() as u64,
             screen: self.screen.clone(),
             cursor_row: self.cursor_row,
             cursor_col: self.cursor_col,
             attrs: self.attrs,
             saved_cursor: self.saved_cursor,
+        }
+    }
+
+    /// Absolute number of the oldest line still kept (see `abs_row`).
+    pub fn base_line(&self) -> u64 {
+        self.base_line
+    }
+
+    /// Absolute number of screen row `row`; it stays the same while the line
+    /// scrolls into the history.
+    pub fn abs_row(&self, row: usize) -> u64 {
+        self.base_line + self.scrollback.len() as u64 + row as u64
+    }
+
+    /// The line with this absolute number, if it still exists.
+    pub fn line_at(&self, abs: u64) -> Option<&[Cell]> {
+        let index = abs.checked_sub(self.base_line)? as usize;
+        let history = self.scrollback.len();
+        if index < history {
+            Some(&self.scrollback[index])
+        } else {
+            self.screen.get(index - history).map(Vec::as_slice)
+        }
+    }
+
+    /// What is on screen when scrolled `offset` lines back into the history
+    /// (clamped to what exists), and where the cursor is in it, if it shows.
+    /// Like [`Grid::clone_visible`] it does not copy the whole history.
+    pub fn view(&self, offset: usize) -> (Grid, Option<(usize, usize)>) {
+        let history = self.scrollback.len();
+        let offset = offset.min(history);
+        let start = history - offset;
+        let screen: Vec<Vec<Cell>> = (start..start + self.rows)
+            .map(|i| {
+                if i < history {
+                    self.scrollback[i].clone()
+                } else {
+                    self.screen[i - history].clone()
+                }
+            })
+            .collect();
+        let cursor_row = self.cursor_row + offset;
+        let cursor = (cursor_row < self.rows).then_some((cursor_row, self.cursor_col));
+        let grid = Grid {
+            cols: self.cols,
+            rows: self.rows,
+            scrollback_capacity: self.scrollback_capacity,
+            scrollback: VecDeque::new(),
+            // Row `r` of the view is the line numbered `abs_row(r) - offset`.
+            base_line: self.base_line + (history - offset) as u64,
+            screen,
+            cursor_row: cursor_row.min(self.rows - 1),
+            cursor_col: self.cursor_col,
+            attrs: self.attrs,
+            saved_cursor: self.saved_cursor,
+        };
+        (grid, cursor)
+    }
+
+    fn push_scrollback(&mut self, line: Vec<Cell>) {
+        if self.scrollback_capacity == 0 {
+            self.base_line += 1;
+            return;
+        }
+        self.scrollback.push_back(line);
+        while self.scrollback.len() > self.scrollback_capacity {
+            self.scrollback.pop_front();
+            self.base_line += 1;
+        }
+    }
+
+    fn clear_scrollback(&mut self) {
+        self.base_line += self.scrollback.len() as u64;
+        self.scrollback.clear();
+    }
+
+    /// Toggle `reverse` on the cells of `row` from column `from` to `to`
+    /// (inclusive), used to draw a selection.
+    pub fn reverse_cells(&mut self, row: usize, from: usize, to: usize) {
+        if let Some(line) = self.screen.get_mut(row) {
+            for cell in line.iter_mut().take(to + 1).skip(from) {
+                cell.attrs.reverse = !cell.attrs.reverse;
+            }
         }
     }
 
@@ -211,12 +300,7 @@ impl Grid {
         let n = n.max(1).min(self.rows);
         for _ in 0..n {
             let line = self.screen.remove(0);
-            if self.scrollback_capacity > 0 {
-                self.scrollback.push_back(line);
-                while self.scrollback.len() > self.scrollback_capacity {
-                    self.scrollback.pop_front();
-                }
-            }
+            self.push_scrollback(line);
             self.screen.push(self.blank_line());
         }
     }
@@ -255,7 +339,7 @@ impl Grid {
                 }
             }
             3 => {
-                self.scrollback.clear();
+                self.clear_scrollback();
             }
             _ => {}
         }
@@ -341,7 +425,7 @@ impl Grid {
         self.screen = (0..self.rows)
             .map(|_| self.blank_line_with(self.cols))
             .collect();
-        self.scrollback.clear();
+        self.clear_scrollback();
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.attrs = Attrs::default();
@@ -368,12 +452,7 @@ impl Grid {
             }
             let line = self.screen.remove(0);
             self.cursor_row = self.cursor_row.saturating_sub(1);
-            if self.scrollback_capacity > 0 {
-                self.scrollback.push_back(line);
-                while self.scrollback.len() > self.scrollback_capacity {
-                    self.scrollback.pop_front();
-                }
-            }
+            self.push_scrollback(line);
         }
         while self.screen.len() < rows {
             self.screen.push(self.blank_line_with(cols));

@@ -44,6 +44,16 @@ pub struct PointerState {
     reported: Option<(u16, u16)>,
 }
 
+/// What is still held after `button` goes up: a drag ends with the button that
+/// started it, and releasing some other button leaves it going.
+pub fn after_release(grab: Grab, button: Button) -> Grab {
+    match grab {
+        Grab::Reporting { button: held, .. } if held != button => grab,
+        Grab::Selecting { .. } | Grab::Divider { .. } if button != Button::Left => grab,
+        _ => Grab::None,
+    }
+}
+
 fn mapped(button: MouseButton) -> Option<Button> {
     match button {
         MouseButton::Left => Some(Button::Left),
@@ -169,6 +179,11 @@ impl App {
 
     pub fn on_mouse_button(&mut self, state: ElementState, button: MouseButton) {
         if self.overlay_open() {
+            // A screen opened mid-drag would swallow the release and leave the
+            // drag going once it closes.
+            if state == ElementState::Released {
+                self.pointer.grab = Grab::None;
+            }
             return;
         }
         let Some(mapped) = mapped(button) else {
@@ -225,7 +240,8 @@ impl App {
     }
 
     fn on_release(&mut self, button: Button) {
-        let grab = std::mem::take(&mut self.pointer.grab);
+        let grab = self.pointer.grab;
+        self.pointer.grab = after_release(grab, button);
         match grab {
             Grab::Reporting {
                 pane,
@@ -248,9 +264,7 @@ impl App {
                 }
                 self.request_redraw();
             }
-            Grab::None => {}
-            // A different button went up: keep the drag that is still going.
-            other => self.pointer.grab = other,
+            _ => {}
         }
     }
 
@@ -286,5 +300,77 @@ impl App {
             terminal.scroll_lines(lines);
             self.request_redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect() -> Rect {
+        Rect {
+            col: 0,
+            row: 0,
+            cols: 10,
+            rows: 5,
+        }
+    }
+
+    #[test]
+    fn releasing_the_left_button_ends_every_left_drag() {
+        let divider = Grab::Divider {
+            rect: rect(),
+            axis: Axis::SideBySide,
+        };
+        let selecting = Grab::Selecting {
+            pane: 1,
+            rect: rect(),
+        };
+        let reporting = Grab::Reporting {
+            pane: 1,
+            rect: rect(),
+            button: Button::Left,
+        };
+        for grab in [divider, selecting, reporting] {
+            assert!(matches!(after_release(grab, Button::Left), Grab::None));
+        }
+    }
+
+    #[test]
+    fn releasing_another_button_keeps_the_drag_going() {
+        let reporting = Grab::Reporting {
+            pane: 1,
+            rect: rect(),
+            button: Button::Left,
+        };
+        assert!(matches!(
+            after_release(reporting, Button::Right),
+            Grab::Reporting { .. }
+        ));
+        let divider = Grab::Divider {
+            rect: rect(),
+            axis: Axis::Stacked,
+        };
+        assert!(matches!(
+            after_release(divider, Button::Middle),
+            Grab::Divider { .. }
+        ));
+        assert!(matches!(
+            after_release(Grab::None, Button::Left),
+            Grab::None
+        ));
+    }
+
+    #[test]
+    fn a_program_drag_ends_with_the_button_that_started_it() {
+        let reporting = Grab::Reporting {
+            pane: 1,
+            rect: rect(),
+            button: Button::Right,
+        };
+        assert!(matches!(
+            after_release(reporting, Button::Right),
+            Grab::None
+        ));
     }
 }

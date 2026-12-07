@@ -250,4 +250,18 @@ mod tests {
             b"\x1b[<35;3;4M"
         );
     }
+
+    #[test]
+    fn turning_sgr_off_goes_back_to_the_legacy_encoding() {
+        let mut m = MouseModes::default();
+        m.set(1000, true);
+        m.set(1006, true);
+        let press = at(MouseKind::Press(Button::Left), 0, 0);
+        assert_eq!(encode(&press, &m).unwrap(), b"\x1b[<0;1;1M");
+        m.set(1006, false);
+        assert_eq!(
+            encode(&press, &m).unwrap(),
+            vec![0x1b, b'[', b'M', 32, 33, 33]
+        );
+    }
 }

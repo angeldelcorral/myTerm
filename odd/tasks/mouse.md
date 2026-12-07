@@ -28,6 +28,8 @@ Branch: `feat/mouse` · Delivery: `ask-on-risk` (no push, tag or release without
 - Dependency: `arboard 3.7` with `default-features = false, features = ["wayland-data-control"]`; 12 new crates in `Cargo.lock` (arboard, clipboard-win, error-code, fixedbitset, foldhash, hashbrown, nom, objc2-app-kit, os_pipe, petgraph, tree_magic_mini, wl-clipboard-rs). Not built on macOS or Windows here (CI does).
 - Risk: T3 item 5 (dependency); T4 none beyond the above.
 
+- Independent verifier (sonnet, read-only): S1-S3, S5, S6 PASS by code; S4 FAIL: a divider drag never ended (`on_release` handed `Grab::Divider` back). Fixed with `after_release` (pure, tested) and by clearing the grab when an overlay swallows a release; added a core test for `?1006l`. Its claim that X11 was missing was wrong: `cargo tree` shows `arboard` with both `x11rb` and `wl-clipboard-rs`. Licenses of clipboard-win, error-code and objc2-app-kit were not checked (not in the local registry).
+
 ## Log
 
 - L1 (2026-12-07) — "no, trabajemos en agregarle la funcionalidad de mouse en la terminal"

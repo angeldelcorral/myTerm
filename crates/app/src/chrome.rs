@@ -24,10 +24,10 @@ fn tab_text(index: usize, label: &str, active: bool) -> String {
     format!("{marker}{} {name} ", index + 1)
 }
 
-/// The tab bar for a window `cols` wide: one run per visible tab. The active
-/// tab is accented and always visible; tabs scroll out of view on the left
-/// when they do not fit.
-pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
+/// Where each visible tab sits in a bar `cols` wide: its index, first column
+/// and width. The active tab is always visible; tabs scroll out of view on the
+/// left when they do not fit.
+pub fn tab_spans(cols: usize, labels: &[String], active: usize) -> Vec<(usize, usize, usize)> {
     let widths: Vec<usize> = labels
         .iter()
         .enumerate()
@@ -40,31 +40,53 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
         .find(|&start| widths[start..=active].iter().sum::<usize>() <= cols)
         .unwrap_or(active);
 
-    let mut runs = Vec::new();
+    let mut spans = Vec::new();
     let mut col = 0;
     for (index, label) in labels.iter().enumerate().skip(first) {
         let is_active = index == active;
-        let text: String = tab_text(index, label, is_active)
+        let width = tab_text(index, label, is_active)
             .chars()
             .take(cols - col)
-            .collect();
-        let width = text.chars().count();
+            .count();
         if width < widths[index] && !is_active {
             break;
         }
-        runs.push(Run {
-            col,
-            row: 0,
-            text,
-            color: if is_active { ACCENT } else { DIM },
-            bold: is_active,
-        });
+        spans.push((index, col, width));
         col += width;
         if col >= cols {
             break;
         }
     }
-    runs
+    spans
+}
+
+/// The tab at column `col` of the bar, if any.
+pub fn tab_at(spans: &[(usize, usize, usize)], col: usize) -> Option<usize> {
+    spans
+        .iter()
+        .find(|(_, start, width)| col >= *start && col < start + width)
+        .map(|(index, _, _)| *index)
+}
+
+/// The tab bar for a window `cols` wide: one run per visible tab. The active
+/// tab is accented.
+pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
+    tab_spans(cols, labels, active)
+        .into_iter()
+        .map(|(index, col, width)| {
+            let is_active = index == active;
+            Run {
+                col,
+                row: 0,
+                text: tab_text(index, &labels[index], is_active)
+                    .chars()
+                    .take(width)
+                    .collect(),
+                color: if is_active { ACCENT } else { DIM },
+                bold: is_active,
+            }
+        })
+        .collect()
 }
 
 /// Whether `focused` borders the divider, so the line can be accented.
@@ -250,5 +272,31 @@ mod tests {
         };
         let below = r(0, 12, 40, 10);
         assert_eq!(dividers(&[vertical], below)[0].color, DIM);
+    }
+
+    #[test]
+    fn a_click_column_maps_to_the_tab_drawn_there() {
+        let labels: Vec<String> = ["zsh", "bash", "fish"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let spans = tab_spans(80, &labels, 0);
+        let runs = tab_bar(80, &labels, 0);
+        // Every column of every drawn run maps back to that run's tab.
+        for (run, (index, _, _)) in runs.iter().zip(&spans) {
+            for offset in 0..run.text.chars().count() {
+                assert_eq!(tab_at(&spans, run.col + offset), Some(*index));
+            }
+        }
+        assert_eq!(tab_at(&spans, 79), None, "past the last tab is empty bar");
+    }
+
+    #[test]
+    fn scrolled_tab_bars_map_clicks_to_the_visible_tabs() {
+        let labels: Vec<String> = (0..6).map(|i| format!("shell{i}")).collect();
+        let spans = tab_spans(30, &labels, 5);
+        assert_eq!(spans.last().unwrap().0, 5);
+        assert!(spans[0].0 > 0, "early tabs scrolled out");
+        assert_eq!(tab_at(&spans, spans[0].1), Some(spans[0].0));
     }
 }

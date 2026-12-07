@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Mouse support: drag to select text (double click a word, triple click a line)
+  and copy/paste with `Ctrl+Shift+C` / `Ctrl+Shift+V` (`Cmd+C` / `Cmd+V` on macOS);
+  the wheel scrolls back through the history; click a tab or a pane to select
+  or focus it and drag a divider to resize panes; programs that ask for mouse
+  reporting (modes 1000, 1002, 1003 and 1006) receive clicks, drags and the
+  wheel, and `Shift` selects text anyway. Adds the `arboard` dependency for the
+  system clipboard.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

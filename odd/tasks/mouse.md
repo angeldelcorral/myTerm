@@ -18,8 +18,15 @@ Branch: `feat/mouse` · Delivery: `ask-on-risk` (no push, tag or release without
 - [x] T1 — core: mouse modes in the VT parser + report encoding (S5)
 - [x] T2 — core: scrolled view of the grid, selection and its text (S2, S3)
 - [x] T3 — app: clipboard (new dependency), copy/paste shortcuts, per-pane view state (S2, S3) — Risk: item 5 (dependency)
-- [ ] T4 — app: mouse events: tabs, panes, dividers, wheel, selection, reporting (S2-S5)
-- [ ] T5 — docs and live check (S6)
+- [x] T4 — app: mouse events: tabs, panes, dividers, wheel, selection, reporting (S2-S5)
+- [x] T5 — docs and live check (S6)
+
+## Evidence
+
+- `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` clean. Commits: T1 `6efdb87`, T2 `20e7afd`, T3 `7107d6c` (dependency, own commit), T4/T5 next.
+- Live: smoke start only (isolated config, killed by pid, no errors). **No mouse event was exercised live**: no click injector exists on this machine (`ydotool`/`wlrctl` absent, `/dev/uinput` root-only) and moving the user's real cursor was not authorized. The window glue in `crates/app/src/mouse.rs` has no automated test; everything it decides is in tested pure code (`pointer.rs`, `core::mouse`, `core::selection`, `core::view`, `Layout::drag_divider`, `chrome::tab_spans`).
+- Dependency: `arboard 3.7` with `default-features = false, features = ["wayland-data-control"]`; 12 new crates in `Cargo.lock` (arboard, clipboard-win, error-code, fixedbitset, foldhash, hashbrown, nom, objc2-app-kit, os_pipe, petgraph, tree_magic_mini, wl-clipboard-rs). Not built on macOS or Windows here (CI does).
+- Risk: T3 item 5 (dependency); T4 none beyond the above.
 
 ## Log
 

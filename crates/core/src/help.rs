@@ -31,6 +31,14 @@ const TABS_AND_PANES: &[(&str, &str, &str)] = &[
         "Ctrl+Shift+Alt+Arrows",
         "Cmd+Ctrl+Arrows",
     ),
+    ("Copy the selection", "Ctrl+Shift+C", "Cmd+C"),
+    ("Paste", "Ctrl+Shift+V", "Cmd+V"),
+];
+
+const MOUSE: &[&str] = &[
+    "Drag selects; double click a word, triple click a line",
+    "Wheel scrolls the history; click a tab or pane; drag a divider",
+    "Hold Shift to select while a program uses the mouse",
 ];
 
 const SCREENS: &[(&str, &str)] = &[
@@ -83,6 +91,14 @@ pub fn render(mac: bool, config_path: &str, cols: usize, rows: usize) -> Grid {
         row += 1;
     }
 
+    row += 1;
+    write_line(&mut grid, row, "Mouse", title_attrs());
+    row += 1;
+    for line in MOUSE {
+        write_line(&mut grid, row, &format!("  {line}"), plain);
+        row += 1;
+    }
+
     write_line(
         &mut grid,
         row + 1,
@@ -113,18 +129,20 @@ mod tests {
 
     #[test]
     fn shows_config_path_screens_and_shortcuts() {
-        let screen = text(false, 100, 40);
+        let screen = text(false, 100, 50);
         assert!(screen.contains("myTerm help"));
         assert!(screen.contains("/home/u/.config/myterm/config.toml"));
         assert!(screen.contains("Ctrl+Shift+S"));
         assert!(screen.contains("F1 or Ctrl+Shift+H"));
         assert!(screen.contains("Ctrl+Shift+T"));
+        assert!(screen.contains("Ctrl+Shift+V"));
+        assert!(screen.contains("Hold Shift to select"));
         assert!(screen.contains("Esc, Enter or F1 closes this screen."));
     }
 
     #[test]
     fn mac_shows_cmd_bindings() {
-        let screen = text(true, 100, 40);
+        let screen = text(true, 100, 50);
         assert!(screen.contains("Cmd+T"));
         assert!(!screen.contains("Ctrl+Shift+W"));
     }

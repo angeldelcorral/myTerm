@@ -134,15 +134,11 @@ impl Terminal {
     }
 
     /// The mouse reporting the program running here asked for.
-    // Used by the mouse handling added next.
-    #[allow(dead_code)]
     pub fn mouse_modes(&self) -> MouseModes {
         self.lock().mouse_modes()
     }
 
     /// Scroll the history: positive `lines` go towards older output.
-    // Used by the mouse handling added next.
-    #[allow(dead_code)]
     pub fn scroll_lines(&self, lines: i32) {
         let parser = self.lock();
         let mut view = self.view.borrow_mut();
@@ -168,15 +164,11 @@ impl Terminal {
         (top + row as u64, col)
     }
 
-    // Used by the mouse handling added next.
-    #[allow(dead_code)]
     pub fn begin_selection(&self, row: usize, col: usize, granularity: Granularity) {
         let at = self.point_at(row, col);
         self.selection.set(Some(Selection::new(at, granularity)));
     }
 
-    // Used by the mouse handling added next.
-    #[allow(dead_code)]
     pub fn extend_selection(&self, row: usize, col: usize) {
         let at = self.point_at(row, col);
         if let Some(mut selection) = self.selection.get() {
@@ -185,16 +177,11 @@ impl Terminal {
         }
     }
 
-    // Used by the mouse handling added next.
-    #[allow(dead_code)]
-    pub fn has_selection(&self) -> bool {
-        self.selection.get().is_some()
-    }
-
-    // Used by the mouse handling added next.
-    #[allow(dead_code)]
-    pub fn clear_selection(&self) {
-        self.selection.set(None);
+    /// The button was released: a plain click selected nothing, so drop it.
+    pub fn finish_selection(&self) {
+        if self.selection.get().is_some_and(|s| s.is_empty()) {
+            self.selection.set(None);
+        }
     }
 
     /// The selected text, if any is selected.

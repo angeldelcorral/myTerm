@@ -236,6 +236,36 @@ fn resize(node: &mut Node, area: Rect, target: PaneId, axis: Axis, delta: i32) -
     Some(true)
 }
 
+/// Move the split whose divider is `divider` so the divider lands on `to`
+/// (a column for side-by-side, a row for stacked), within the minimum sizes.
+/// Returns where the divider is afterwards, or `None` when no split has it.
+fn drag(node: &mut Node, area: Rect, divider: Rect, to: u16) -> Option<Rect> {
+    let Node::Split { axis, ratio, a, b } = node else {
+        return None;
+    };
+    let (first, second, own) = child_rects(*axis, area, *ratio);
+    if own == divider {
+        let (extent, min, offset) = match axis {
+            Axis::SideBySide => (
+                area.cols.saturating_sub(1),
+                MIN_COLS,
+                to.saturating_sub(area.col),
+            ),
+            Axis::Stacked => (
+                area.rows.saturating_sub(1),
+                MIN_ROWS,
+                to.saturating_sub(area.row),
+            ),
+        };
+        if extent >= min.saturating_mul(2) {
+            let wanted = i32::from(offset).clamp(i32::from(min), i32::from(extent - min));
+            *ratio = wanted as f32 / f32::from(extent);
+        }
+        return Some(child_rects(*axis, area, *ratio).2);
+    }
+    drag(a, first, divider, to).or_else(|| drag(b, second, divider, to))
+}
+
 impl Layout {
     /// A layout with a single pane, which has the focus.
     pub fn new(pane: PaneId) -> Self {
@@ -379,6 +409,12 @@ impl Layout {
 
     /// Move the divider nearest to the focused pane (on the axis of `dir`)
     /// by `cells` towards `dir`. Returns false when nothing moved.
+    /// Drag the divider that sits at `divider` to column or row `to`. Returns
+    /// the divider's new place, or `None` when there is no divider there.
+    pub fn drag_divider(&mut self, area: Rect, divider: Rect, to: u16) -> Option<Rect> {
+        drag(&mut self.root, area, divider, to)
+    }
+
     pub fn resize_focused(&mut self, dir: Direction, cells: u16, area: Rect) -> bool {
         let before = self.rects(area);
         let (axis, delta) = match dir {
@@ -676,5 +712,73 @@ mod tests {
             "there is no stacked split"
         );
         assert_eq!(rect_of(&l, a, 1).cols, 40);
+    }
+
+    #[test]
+    fn dragging_a_divider_moves_it_to_the_wanted_cell() {
+        let mut l = Layout::new(1);
+        let a = area(81, 25);
+        assert!(l.split(Axis::SideBySide, 2, a));
+        let divider = l.dividers(a)[0].rect;
+        let moved = l.drag_divider(a, divider, 20).unwrap();
+        assert_eq!(moved.col, 20);
+        assert_eq!(l.dividers(a)[0].rect, moved);
+        let rects = l.rects(a);
+        assert_eq!(rects[0].1.cols, 20);
+        assert_eq!(rects[1].1.col, 21);
+        // The same divider can be dragged again from where it now is.
+        assert_eq!(l.drag_divider(a, moved, 60).unwrap().col, 60);
+    }
+
+    #[test]
+    fn a_dragged_divider_stays_within_the_minimum_sizes() {
+        let mut l = Layout::new(1);
+        let a = area(81, 25);
+        l.split(Axis::SideBySide, 2, a);
+        let divider = l.dividers(a)[0].rect;
+        assert_eq!(l.drag_divider(a, divider, 0).unwrap().col, MIN_COLS);
+        let divider = l.dividers(a)[0].rect;
+        assert_eq!(l.drag_divider(a, divider, 80).unwrap().col, 80 - MIN_COLS);
+    }
+
+    #[test]
+    fn dragging_picks_the_right_divider_among_several() {
+        let mut l = Layout::new(1);
+        let a = area(81, 25);
+        l.split(Axis::SideBySide, 2, a);
+        l.split(Axis::Stacked, 3, a);
+        let dividers = l.dividers(a);
+        let stacked = dividers
+            .iter()
+            .find(|d| d.axis == Axis::Stacked)
+            .unwrap()
+            .rect;
+        let side = dividers
+            .iter()
+            .find(|d| d.axis == Axis::SideBySide)
+            .unwrap()
+            .rect;
+        let moved = l.drag_divider(a, stacked, 6).unwrap();
+        assert_eq!(moved.row, 6);
+        let after = l.dividers(a);
+        assert_eq!(
+            after
+                .iter()
+                .find(|d| d.axis == Axis::SideBySide)
+                .unwrap()
+                .rect,
+            side,
+            "the other divider did not move"
+        );
+    }
+
+    #[test]
+    fn dragging_where_there_is_no_divider_does_nothing() {
+        let mut l = Layout::new(1);
+        let a = area(81, 25);
+        l.split(Axis::SideBySide, 2, a);
+        let before = l.rects(a);
+        assert_eq!(l.drag_divider(a, r(5, 5, 1, 1), 30), None);
+        assert_eq!(l.rects(a), before);
     }
 }

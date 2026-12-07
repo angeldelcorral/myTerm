@@ -245,12 +245,28 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   | Split stacked | `Ctrl+Shift+E` | `Cmd+Shift+D` |
   | Move focus between panes | `Ctrl+Shift+Arrows` | `Cmd+Alt+Arrows` |
   | Resize the focused pane | `Ctrl+Shift+Alt+Arrows` | `Cmd+Ctrl+Arrows` |
+  | Copy the selection | `Ctrl+Shift+C` | `Cmd+C` |
+  | Paste | `Ctrl+Shift+V` | `Cmd+V` |
 
   Only these combinations are taken: everything else, including `Ctrl+T`,
   `Ctrl+W`, `Ctrl+D` and `Ctrl+Arrows`, still reaches the program in the
   terminal. A pane that is too small is not split. When a shell exits, only its
-  pane closes; the last pane closes the window. Mouse support for tabs and
-  panes is not implemented yet.
+  pane closes; the last pane closes the window.
+
+- Mouse:
+  - Drag to select text; double click selects a word, triple click a line. The
+    selection is drawn highlighted and goes away when you type. Copy it with the
+    shortcut above (it is not copied on its own). Pasting drops control
+    characters, and line breaks arrive as Enter.
+  - The wheel scrolls back through the history (3 lines per notch); typing, or
+    pasting, returns to the live screen.
+  - Click a tab to select it, click a pane to focus it, and drag the line between
+    two panes to resize them.
+  - Programs that ask for the mouse (`CSI ? 1000`, `1002` or `1003`, with `1006`
+    for SGR) receive clicks, drags and the wheel instead. Hold `Shift` to select
+    text anyway.
+  - Limits: wrapped lines copy with a line break at each row end, and there is no
+    alternate screen yet, so the wheel does not turn into arrow keys in a pager.
 
 ## Roadmap
 

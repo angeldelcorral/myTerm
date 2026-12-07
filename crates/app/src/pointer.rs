@@ -1,0 +1,272 @@
+//! The pure parts of mouse handling: where the pointer is, what is under it,
+//! how many times it clicked and how far the wheel turned.
+//!
+//! Nothing here touches the window, so every rule can be tested directly.
+
+use std::time::{Duration, Instant};
+
+use myterm_core::layout::{Axis, Divider, PaneId, Rect};
+use myterm_core::Granularity;
+use winit::event::MouseScrollDelta;
+
+use crate::chrome;
+
+/// Lines the history moves for one notch of a wheel.
+pub const LINES_PER_NOTCH: f32 = 3.0;
+
+/// Longest gap between clicks that still counts as a double or triple click.
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+
+/// The cell under a pixel position, or `None` when it is outside the window.
+pub fn cell_at(x: f64, y: f64, cell: (f32, f32), size: (u16, u16)) -> Option<(u16, u16)> {
+    if x < 0.0 || y < 0.0 || cell.0 <= 0.0 || cell.1 <= 0.0 {
+        return None;
+    }
+    let col = (x / f64::from(cell.0)) as u32;
+    let row = (y / f64::from(cell.1)) as u32;
+    (col < u32::from(size.0) && row < u32::from(size.1)).then_some((col as u16, row as u16))
+}
+
+/// Like [`cell_at`], but a pointer outside the window counts as the nearest
+/// edge cell. Used while dragging, when the pointer can leave the window.
+pub fn clamped_cell(x: f64, y: f64, cell: (f32, f32), size: (u16, u16)) -> (u16, u16) {
+    if cell.0 <= 0.0 || cell.1 <= 0.0 {
+        return (0, 0);
+    }
+    let col = (x.max(0.0) / f64::from(cell.0)) as u32;
+    let row = (y.max(0.0) / f64::from(cell.1)) as u32;
+    (
+        col.min(u32::from(size.0.saturating_sub(1))) as u16,
+        row.min(u32::from(size.1.saturating_sub(1))) as u16,
+    )
+}
+
+/// What is under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Tab(usize),
+    /// A divider between panes, with its place and the axis it splits.
+    Divider(Rect, Axis),
+    Pane(PaneId, Rect),
+    Nothing,
+}
+
+fn inside(rect: Rect, col: u16, row: u16) -> bool {
+    col >= rect.col
+        && row >= rect.row
+        && u32::from(col) < u32::from(rect.col) + u32::from(rect.cols)
+        && u32::from(row) < u32::from(rect.row) + u32::from(rect.rows)
+}
+
+/// Find what is at `cell`. `tab_spans` is `Some` only while the tab bar shows.
+pub fn hit(
+    cell: (u16, u16),
+    tab_spans: Option<&[(usize, usize, usize)]>,
+    panes: &[(PaneId, Rect)],
+    dividers: &[Divider],
+) -> Hit {
+    let (col, row) = cell;
+    if let Some(spans) = tab_spans {
+        if row == 0 {
+            return chrome::tab_at(spans, usize::from(col)).map_or(Hit::Nothing, Hit::Tab);
+        }
+    }
+    if let Some(d) = dividers.iter().find(|d| inside(d.rect, col, row)) {
+        return Hit::Divider(d.rect, d.axis);
+    }
+    panes
+        .iter()
+        .find(|(_, rect)| inside(*rect, col, row))
+        .map_or(Hit::Nothing, |(pane, rect)| Hit::Pane(*pane, *rect))
+}
+
+/// The cell of `rect` nearest to `cell`, counted from the rect's corner. Used
+/// while dragging, when the pointer may leave the pane.
+pub fn local(rect: Rect, cell: (u16, u16)) -> (usize, usize) {
+    let col = cell
+        .0
+        .clamp(rect.col, rect.col + rect.cols.saturating_sub(1))
+        - rect.col;
+    let row = cell
+        .1
+        .clamp(rect.row, rect.row + rect.rows.saturating_sub(1))
+        - rect.row;
+    (usize::from(col), usize::from(row))
+}
+
+/// Counts quick clicks on the same cell: one, two (word), three (line).
+#[derive(Debug, Default)]
+pub struct Clicks {
+    last: Option<(Instant, (u16, u16))>,
+    count: u8,
+}
+
+impl Clicks {
+    /// Register a press and say how many clicks in a row it makes (1 to 3).
+    pub fn press(&mut self, now: Instant, at: (u16, u16)) -> u8 {
+        let repeated = self
+            .last
+            .is_some_and(|(then, cell)| cell == at && now.duration_since(then) <= MULTI_CLICK);
+        self.count = if repeated && self.count < 3 {
+            self.count + 1
+        } else {
+            1
+        };
+        self.last = Some((now, at));
+        self.count
+    }
+}
+
+/// How far a click count selects.
+pub fn granularity(clicks: u8) -> Granularity {
+    match clicks {
+        2 => Granularity::Word,
+        3.. => Granularity::Line,
+        _ => Granularity::Cell,
+    }
+}
+
+/// Turns wheel and touchpad movement into whole lines. Smooth scrolling
+/// reports small pixel steps, so the remainder is kept for the next event.
+#[derive(Debug, Default)]
+pub struct Wheel {
+    pending: f32,
+}
+
+impl Wheel {
+    /// Lines to move: positive goes towards older output.
+    pub fn lines(&mut self, delta: MouseScrollDelta, cell_height: f32) -> i32 {
+        let amount = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y * LINES_PER_NOTCH,
+            MouseScrollDelta::PixelDelta(position) => {
+                if cell_height <= 0.0 {
+                    return 0;
+                }
+                position.y as f32 / cell_height
+            }
+        };
+        self.pending += amount;
+        let whole = self.pending.trunc();
+        self.pending -= whole;
+        whole as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::dpi::PhysicalPosition;
+
+    const CELL: (f32, f32) = (10.0, 20.0);
+
+    fn rect(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
+        Rect {
+            col,
+            row,
+            cols,
+            rows,
+        }
+    }
+
+    #[test]
+    fn pixels_map_to_cells_and_outside_is_none() {
+        assert_eq!(cell_at(0.0, 0.0, CELL, (80, 24)), Some((0, 0)));
+        assert_eq!(cell_at(19.9, 39.9, CELL, (80, 24)), Some((1, 1)));
+        assert_eq!(cell_at(799.0, 479.0, CELL, (80, 24)), Some((79, 23)));
+        assert_eq!(cell_at(800.0, 0.0, CELL, (80, 24)), None);
+        assert_eq!(cell_at(0.0, 480.0, CELL, (80, 24)), None);
+        assert_eq!(cell_at(-1.0, 5.0, CELL, (80, 24)), None);
+        assert_eq!(cell_at(5.0, 5.0, (0.0, 0.0), (80, 24)), None);
+    }
+
+    #[test]
+    fn dragging_outside_the_window_sticks_to_the_edge() {
+        assert_eq!(clamped_cell(-50.0, -5.0, CELL, (80, 24)), (0, 0));
+        assert_eq!(clamped_cell(5000.0, 5000.0, CELL, (80, 24)), (79, 23));
+        assert_eq!(clamped_cell(25.0, 45.0, CELL, (80, 24)), (2, 2));
+    }
+
+    #[test]
+    fn hits_find_tabs_dividers_and_panes() {
+        let panes = [(1, rect(0, 1, 40, 23)), (2, rect(41, 1, 39, 23))];
+        let dividers = [Divider {
+            axis: Axis::SideBySide,
+            rect: rect(40, 1, 1, 23),
+        }];
+        let spans = [(0usize, 0usize, 8usize), (1, 8, 8)];
+        let at = |c, r| hit((c, r), Some(&spans), &panes, &dividers);
+        assert_eq!(at(3, 0), Hit::Tab(0));
+        assert_eq!(at(9, 0), Hit::Tab(1));
+        assert_eq!(at(30, 0), Hit::Nothing, "empty part of the bar");
+        assert_eq!(
+            at(40, 5),
+            Hit::Divider(rect(40, 1, 1, 23), Axis::SideBySide)
+        );
+        assert_eq!(at(10, 5), Hit::Pane(1, rect(0, 1, 40, 23)));
+        assert_eq!(at(41, 1), Hit::Pane(2, rect(41, 1, 39, 23)));
+        // Without a tab bar, row 0 belongs to the panes.
+        let panes = [(1, rect(0, 0, 80, 24))];
+        assert_eq!(
+            hit((5, 0), None, &panes, &[]),
+            Hit::Pane(1, rect(0, 0, 80, 24))
+        );
+    }
+
+    #[test]
+    fn local_cells_are_clamped_into_the_pane() {
+        let r = rect(41, 1, 39, 23);
+        assert_eq!(local(r, (45, 4)), (4, 3));
+        assert_eq!(local(r, (0, 0)), (0, 0));
+        assert_eq!(local(r, (200, 200)), (38, 22));
+    }
+
+    #[test]
+    fn quick_clicks_on_one_cell_count_up_to_three() {
+        let mut clicks = Clicks::default();
+        let t = Instant::now();
+        let at = (4, 4);
+        assert_eq!(clicks.press(t, at), 1);
+        assert_eq!(clicks.press(t + Duration::from_millis(100), at), 2);
+        assert_eq!(clicks.press(t + Duration::from_millis(200), at), 3);
+        // A fourth quick click starts over.
+        assert_eq!(clicks.press(t + Duration::from_millis(300), at), 1);
+    }
+
+    #[test]
+    fn a_slow_click_or_another_cell_starts_over() {
+        let mut clicks = Clicks::default();
+        let t = Instant::now();
+        assert_eq!(clicks.press(t, (1, 1)), 1);
+        assert_eq!(clicks.press(t + Duration::from_millis(100), (2, 1)), 1);
+        assert_eq!(clicks.press(t + Duration::from_millis(200), (2, 1)), 2);
+        assert_eq!(clicks.press(t + Duration::from_secs(2), (2, 1)), 1);
+    }
+
+    #[test]
+    fn clicks_choose_how_far_a_selection_snaps() {
+        assert_eq!(granularity(1), Granularity::Cell);
+        assert_eq!(granularity(2), Granularity::Word);
+        assert_eq!(granularity(3), Granularity::Line);
+    }
+
+    #[test]
+    fn a_wheel_notch_is_three_lines_and_up_goes_back() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.lines(MouseScrollDelta::LineDelta(0.0, 1.0), 20.0), 3);
+        assert_eq!(
+            wheel.lines(MouseScrollDelta::LineDelta(0.0, -2.0), 20.0),
+            -6
+        );
+    }
+
+    #[test]
+    fn smooth_scrolling_keeps_the_remainder() {
+        let mut wheel = Wheel::default();
+        let step = |y: f64| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, y));
+        // 7 px of a 20 px line: nothing yet, then a whole line, with 4 left over.
+        assert_eq!(wheel.lines(step(7.0), 20.0), 0);
+        assert_eq!(wheel.lines(step(17.0), 20.0), 1);
+        assert_eq!(wheel.lines(step(16.0), 20.0), 1);
+        assert_eq!(wheel.lines(step(0.0), 0.0), 0);
+    }
+}

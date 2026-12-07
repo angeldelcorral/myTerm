@@ -4,6 +4,8 @@ mod chrome;
 mod clipboard;
 mod icon;
 mod keys;
+mod mouse;
+mod pointer;
 mod renderer;
 mod shortcuts;
 mod terminal;
@@ -72,6 +74,7 @@ struct App {
     next_session_id: u64,
     modifiers: ModifiersState,
     clipboard: Clipboard,
+    pointer: mouse::PointerState,
     /// Set when startup failed, so `main` can exit with a non-zero status.
     fatal: bool,
 }
@@ -100,6 +103,7 @@ impl App {
             next_session_id: 0,
             modifiers: ModifiersState::default(),
             clipboard: Clipboard::default(),
+            pointer: mouse::PointerState::default(),
             fatal: false,
         }
     }
@@ -452,6 +456,19 @@ impl App {
         })
     }
 
+    /// The text of each tab in the tab bar: the shell of its focused pane.
+    fn tab_labels(&self) -> Vec<String> {
+        (0..self.tabs.len())
+            .map(|index| {
+                self.tabs
+                    .focused_in(index)
+                    .and_then(|pane| self.sessions.get(&pane))
+                    .map(|terminal| terminal.label().to_string())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
     fn rect_of(&self, pane: PaneId) -> Option<Rect> {
         let area = self.pane_area()?;
         self.tabs
@@ -657,6 +674,7 @@ impl App {
             return;
         };
         let overlay = self.overlay_screen(usize::from(cols), usize::from(rows));
+        let labels = self.tab_labels();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
@@ -698,15 +716,6 @@ impl App {
 
             let mut runs = Vec::new();
             if self.tabs.len() > 1 {
-                let labels: Vec<String> = (0..self.tabs.len())
-                    .map(|index| {
-                        self.tabs
-                            .focused_in(index)
-                            .and_then(|pane| self.sessions.get(&pane))
-                            .map(|terminal| terminal.label().to_string())
-                            .unwrap_or_default()
-                    })
-                    .collect();
                 runs.extend(chrome::tab_bar(
                     usize::from(cols),
                     &labels,
@@ -878,6 +887,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.modifiers = modifiers.state();
             }
             WindowEvent::KeyboardInput { event, .. } => self.on_key(event_loop, &event),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.on_cursor_moved(position.x, position.y)
+            }
+            WindowEvent::MouseInput { state, button, .. } => self.on_mouse_button(state, button),
+            WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
             _ => {}
         }
     }

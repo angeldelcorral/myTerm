@@ -184,6 +184,21 @@ impl Tabs {
         self.tabs.get(index).map(|tab| tab.layout.focused())
     }
 
+    /// Give the keyboard to `pane` of the active tab. False when it is not there.
+    pub fn focus_pane(&mut self, pane: PaneId) -> bool {
+        self.tabs
+            .get_mut(self.active)
+            .is_some_and(|tab| tab.layout.focus(pane))
+    }
+
+    /// Drag a divider of the active tab; see [`Layout::drag_divider`].
+    pub fn drag_divider(&mut self, divider: Rect, to: u16, area: Rect) -> Option<Rect> {
+        self.tabs
+            .get_mut(self.active)?
+            .layout
+            .drag_divider(area, divider, to)
+    }
+
     /// Move the focus within the active tab. Returns false when it did not move.
     pub fn focus_direction(&mut self, dir: Direction, area: Rect) -> bool {
         self.tabs

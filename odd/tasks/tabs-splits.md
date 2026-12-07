@@ -15,7 +15,7 @@ Branch: `feat/tabs-splits` · Delivery: `ask-on-risk` (no push or PR without the
 
 ## Tasks
 
-- [ ] **T1** (S3) Pane layout tree in `myterm-core`, pure: split, close, focus movement, resize, rectangles in cells. Route: inline. Commit: —
+- [x] **T1** (S3) Pane layout tree in `myterm-core`, pure: split, close, focus movement, resize, rectangles in cells. Route: inline. Evidence: RED 16/16 failing against stubs, then GREEN 16/16 (105 core tests). Commit: see Log L4.
 - [ ] **T2** (S2, S6) Tabs model in `myterm-core`, pure: new, close, next, previous, select, each tab holding a layout. Route: inline. Commit: —
 - [ ] **T3** (S4, S5) Shortcut table in the app: key + modifiers + platform to an action, or no action. Route: inline. Commit: —
 - [ ] **T4** (S2, S3, S6) App integration: one session per pane, spawn and close, resize every pane, exit handling, shell menu on the focused pane. Route: inline. Commit: —
@@ -28,3 +28,4 @@ Branch: `feat/tabs-splits` · Delivery: `ask-on-risk` (no push or PR without the
 - **L1 (user, verbatim):** "funciona en macos, ahora haynque agregar las tabs y las divisiones del terminal, con los shortcuts de teclado"
 - **L2 (exploration):** `crates/app/src/main.rs` keeps a single `terminal: Option<Terminal>`; `Terminal::spawn(id, config, cols, rows, proxy)` owns the PTY and a `VtParser`; `UserEvent::Exit(id)` already ignores stale ids. `renderer.rs::render(&Grid, cursor)` draws only text with glyphon (no quads, no cell backgrounds; the cursor is the glyph U+2588), so the bar and dividers use text and box-drawing characters. `grid_size(size, cell)` gives the cell grid. `keys::encode` turns keys into bytes and is untouched.
 - **L3 (route):** Large by the resume test (several deliverables, several sessions). No writer trigger holds: the units share the layout model, the app state and the renderer, so they run inline in order, one commit each.
+- **L4 (T1 done):** `crates/core/src/layout.rs`: `Layout` (binary tree of splits), `Axis::{SideBySide,Stacked}`, `Direction`, `Rect`, `Divider`, `MIN_COLS=4`, `MIN_ROWS=2`. A divider costs one cell. `split` refuses (changes nothing) when a half would fall under the minimum or the id exists; `close` refuses the only pane and moves focus to the sibling's first leaf; `focus_direction` picks the nearest bordering pane facing the focused pane's centre, ties to the earlier pane; `resize_focused` moves the nearest split on that axis (Right/Down grow the first child) and reports whether anything moved. Test also checks that panes and dividers tile the area exactly.

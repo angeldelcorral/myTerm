@@ -24,20 +24,18 @@ jobs:
             asset: myterm-installer-linux-x86_64
             exe: ""
             smoke: true
-          # Both macOS installers are built by one job so the release waits for a
-          # single macOS runner, which are scarce and queued for 15 minutes (until
-          # GitHub cancelled the job) when two were requested.
-          # `macos-latest` never got a runner (queued 15 minutes, then cancelled), so
-          # this pins another arm64 image, which has its own queue.
-          - os: macos-14
-            target: aarch64-apple-darwin
-            asset: myterm-installer-macos-arm64
+          # Both macOS installers are built by one job on an Intel runner. GitHub's
+          # macOS arm64 runners were out of capacity (`macos-latest` queued 15
+          # minutes and was cancelled; `macos-14` is not supported), and the Intel
+          # fleet is separate. The x86_64 installer is built natively and smoke
+          # tested; the arm64 one is cross-compiled and cannot be run here.
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: myterm-installer-macos-x86_64
             exe: ""
             smoke: true
-            # Built on the arm64 runner after the first one; it cannot be run
-            # there reliably, so it has no smoke test.
-            extra_target: x86_64-apple-darwin
-            extra_asset: myterm-installer-macos-x86_64
+            extra_target: aarch64-apple-darwin
+            extra_asset: myterm-installer-macos-arm64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: myterm-installer-windows-x86_64.exe

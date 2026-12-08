@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
 ### Added
 
 - Command-line arguments: `-e <command> [args...]` runs a command in the first
@@ -18,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first in `xdg-terminals.list` (the preference list of `xdg-terminal-exec`),
   keeping the other entries and any per-desktop list, and turning it off gives
   the choice back to the next terminal.
+
+### Changed
+
+- The lines between panes are drawn as solid rectangles instead of text, so they
+  are continuous, with no gaps between rows.
+- With several panes, the active one has the darker background and the others
+  keep the window's lighter one with dimmed text, so the focus reads at a glance.
 
 ## [0.5.2] - 2026-12-08
 

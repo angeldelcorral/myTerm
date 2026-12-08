@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A tab shows the program running in it (for example `opencode` or `claude`),
+  or else the folder it is in. An unselected tab shortens a long folder to
+  `.../last-folder`; the selected tab shows the whole path and scrolls it when
+  it does not fit. The title a program sets is no longer used for the tab.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

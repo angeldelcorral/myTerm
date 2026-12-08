@@ -32,11 +32,22 @@ pub enum UserEvent {
     UpdateDownloadFailed(String),
 }
 
+/// What a tab says about its session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabLabel {
+    /// The program running (or the shell's name when nothing else is known).
+    Program(String),
+    /// The folder the shell is in, with the home folder written as `~`.
+    Folder(String),
+}
+
 /// A running terminal session.
 pub struct Terminal {
     id: u64,
     /// Short name of the shell, for the tab bar.
     label: String,
+    /// The last tab label and when it was looked up.
+    label_cache: RefCell<Option<(std::time::Instant, TabLabel)>>,
     /// Last size given to the PTY, so an unchanged size is not sent again.
     size: (u16, u16),
     pty: PtySession,
@@ -80,6 +91,7 @@ impl Terminal {
         Ok(Self {
             id,
             label,
+            label_cache: RefCell::new(None),
             size: (cols, rows),
             pty,
             parser,
@@ -94,24 +106,34 @@ impl Terminal {
         self.id
     }
 
-    /// The text for this session's tab: the title its program set, else its
-    /// working directory, else the shell's name.
-    pub fn tab_title(&self) -> String {
-        let (title, reported) = {
-            let parser = self.lock();
-            (
-                parser.title().map(str::to_string),
-                parser.cwd().map(str::to_string),
-            )
-        };
+    /// What this session's tab should say: the program running in it, or else
+    /// the folder it is in, or else the shell's name. Looked up at most twice a
+    /// second, because it reads the process table.
+    pub fn tab_label(&self) -> TabLabel {
+        let now = std::time::Instant::now();
+        if let Some((at, label)) = self.label_cache.borrow().as_ref() {
+            if now.duration_since(*at) < std::time::Duration::from_millis(500) {
+                return label.clone();
+            }
+        }
+        let label = self.lookup_label();
+        *self.label_cache.borrow_mut() = Some((now, label.clone()));
+        label
+    }
+
+    fn lookup_label(&self) -> TabLabel {
+        if let Some(program) = self.pty.foreground_program() {
+            return TabLabel::Program(program);
+        }
+        let reported = self.lock().cwd().map(str::to_string);
         let cwd = reported.or_else(|| self.pty.process_id().and_then(process_cwd));
-        let home = std::env::var("HOME").ok();
-        tab_title(
-            title.as_deref(),
-            cwd.as_deref(),
-            home.as_deref(),
-            &self.label,
-        )
+        match cwd.filter(|c| !c.is_empty()) {
+            Some(cwd) => {
+                let home = std::env::var("HOME").ok();
+                TabLabel::Folder(myterm_core::tabtitle::display_path(&cwd, home.as_deref()))
+            }
+            None => TabLabel::Program(self.label.clone()),
+        }
     }
 
     /// Send raw bytes (already encoded as terminal input) to the child.
@@ -263,26 +285,6 @@ fn read_loop(
     let _ = proxy.send_event(UserEvent::Exit(id));
 }
 
-/// Pick the tab text: a program's title beats the directory, which beats the
-/// shell's name. A directory under `home` is written with a leading `~`.
-fn tab_title(title: Option<&str>, cwd: Option<&str>, home: Option<&str>, shell: &str) -> String {
-    if let Some(title) = title.filter(|t| !t.is_empty()) {
-        return title.to_string();
-    }
-    let Some(cwd) = cwd.filter(|c| !c.is_empty()) else {
-        return shell.to_string();
-    };
-    if let Some(home) = home.filter(|h| !h.is_empty() && *h != "/") {
-        if cwd == home {
-            return "~".to_string();
-        }
-        if let Some(rest) = cwd.strip_prefix(home).filter(|r| r.starts_with('/')) {
-            return format!("~{rest}");
-        }
-    }
-    cwd.to_string()
-}
-
 /// The working directory of a process, where the system exposes it.
 #[cfg(target_os = "linux")]
 fn process_cwd(pid: u32) -> Option<String> {
@@ -294,48 +296,4 @@ fn process_cwd(pid: u32) -> Option<String> {
 #[cfg(not(target_os = "linux"))]
 fn process_cwd(_pid: u32) -> Option<String> {
     None
-}
-
-#[cfg(test)]
-mod title_tests {
-    use super::tab_title;
-
-    #[test]
-    fn a_program_title_wins() {
-        assert_eq!(
-            tab_title(Some("vim a.rs"), Some("/x"), None, "zsh"),
-            "vim a.rs"
-        );
-    }
-
-    #[test]
-    fn the_directory_is_used_without_a_title() {
-        assert_eq!(
-            tab_title(None, Some("/srv/app"), Some("/home/u"), "zsh"),
-            "/srv/app"
-        );
-        assert_eq!(
-            tab_title(Some(""), Some("/srv/app"), None, "zsh"),
-            "/srv/app"
-        );
-    }
-
-    #[test]
-    fn home_is_abbreviated() {
-        let home = Some("/home/u");
-        assert_eq!(tab_title(None, Some("/home/u"), home, "zsh"), "~");
-        assert_eq!(
-            tab_title(None, Some("/home/u/src/x"), home, "zsh"),
-            "~/src/x"
-        );
-        assert_eq!(
-            tab_title(None, Some("/home/user2"), home, "zsh"),
-            "/home/user2"
-        );
-    }
-
-    #[test]
-    fn the_shell_name_is_the_last_resort() {
-        assert_eq!(tab_title(None, None, Some("/home/u"), "zsh"), "zsh");
-    }
 }

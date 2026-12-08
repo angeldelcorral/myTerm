@@ -18,7 +18,7 @@ const PAD: &str = "    ";
 /// Shortest label field, in characters, so short names still make wide tabs.
 const MIN_LABEL: usize = 12;
 /// Longest tab label, in characters.
-const MAX_LABEL: usize = 28;
+pub const MAX_LABEL: usize = 28;
 
 /// Height of the tab bar, in rows. The label sits in the middle of it.
 pub const BAR_ROWS: u16 = 2;

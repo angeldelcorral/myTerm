@@ -138,7 +138,8 @@ The icon lives in `assets/icon/` (`myterm.svg` is the master; run
 
 ## Configuration
 
-Press `Ctrl+,` (`Cmd+,` on macOS) to open the settings screen, so you never have
+Press `Ctrl+,` (`Cmd+,` on macOS), or click the cog at the left end of the tab
+bar, to open the settings screen, so you never have
 to edit a file: font, font size, bold text, shell, the oh-my-zsh, oh-my-bash and
 oh-my-posh themes (listed from what is installed), whether to look for updates
 at startup, a button to check for updates now, and an About section with the

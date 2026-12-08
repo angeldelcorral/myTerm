@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A cog at the left end of the tab bar opens the settings screen, which also
+  has the About section with the version and the update check.
+
 ### Changed
 
 - A tab shows the program running in it (for example `opencode` or `claude`),

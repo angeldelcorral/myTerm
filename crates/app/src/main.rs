@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use clipboard::Clipboard;
 use myterm_core::layout::{Axis, PaneId, Rect};
+use myterm_core::settings::{Change, SettingsAction, SettingsKey, SettingsScreen, Themes};
 use myterm_core::tabs::{Closed, Tabs};
 use myterm_core::update::{UpdateAction, UpdatePrompt, UpdateScreen};
 use myterm_core::{command_line, Config, Grid, SetupAction, SetupMenu, ShellPicker};
@@ -54,6 +55,8 @@ struct App {
     picker: Option<ShellPicker>,
     /// Install menu for oh-my-zsh / oh-my-posh; mutually exclusive with `picker`.
     setup: Option<SetupMenu>,
+    /// Settings screen; while open it receives all keyboard input.
+    settings: Option<SettingsScreen>,
     /// First-run welcome screen; it takes all keyboard input while shown.
     welcome: bool,
     /// Help screen (settings location and shortcuts); takes all keyboard input.
@@ -94,6 +97,7 @@ impl App {
             sessions: HashMap::new(),
             picker: None,
             setup: None,
+            settings: None,
             welcome: false,
             help: false,
             update: None,
@@ -179,6 +183,7 @@ impl App {
     fn show_waiting_update(&mut self) {
         if self.welcome
             || self.help
+            || self.settings.is_some()
             || self.picker.is_some()
             || self.setup.is_some()
             || self.update.is_some()
@@ -306,6 +311,7 @@ impl App {
     fn toggle_help(&mut self) {
         self.picker = None;
         self.setup = None;
+        self.settings = None;
         self.help = !self.help;
         self.request_redraw();
     }
@@ -321,10 +327,145 @@ impl App {
         self.request_redraw();
     }
 
+    /// Open the settings screen, or close it when already open.
+    fn toggle_settings(&mut self) {
+        self.picker = None;
+        self.setup = None;
+        self.help = false;
+        if self.settings.take().is_none() {
+            let themes = Themes {
+                zsh: myterm_core::themes::zsh_dir()
+                    .map(|dir| myterm_core::themes::zsh_themes(&dir))
+                    .unwrap_or_default(),
+                bash: myterm_core::themes::bash_dir()
+                    .map(|dir| myterm_core::themes::bash_themes(&dir))
+                    .unwrap_or_default(),
+                posh: myterm_core::themes::posh_dir()
+                    .map(|dir| myterm_core::themes::posh_themes(&dir))
+                    .unwrap_or_default(),
+            };
+            self.settings = Some(SettingsScreen::new(
+                &self.config,
+                &Config::available_shells(),
+                &themes,
+                &updater::current_version().to_string(),
+                &Config::default_path().display().to_string(),
+            ));
+        }
+        self.request_redraw();
+    }
+
+    /// Handle a key on the settings screen. Every key is consumed.
+    fn on_settings_key(&mut self, event: &KeyEvent) {
+        let key = match &event.logical_key {
+            Key::Named(NamedKey::ArrowUp) => Some(SettingsKey::Up),
+            Key::Named(NamedKey::ArrowDown) => Some(SettingsKey::Down),
+            Key::Named(NamedKey::ArrowLeft) => Some(SettingsKey::Left),
+            Key::Named(NamedKey::ArrowRight) => Some(SettingsKey::Right),
+            Key::Named(NamedKey::Enter) => Some(SettingsKey::Enter),
+            Key::Named(NamedKey::Escape) => Some(SettingsKey::Escape),
+            Key::Named(NamedKey::Backspace) => Some(SettingsKey::Backspace),
+            _ if self.modifiers.control_key() || self.modifiers.alt_key() => None,
+            _ => event
+                .text
+                .as_ref()
+                .and_then(|text| text.chars().next())
+                .map(SettingsKey::Char),
+        };
+        if let (Some(key), Some(screen)) = (key, self.settings.as_mut()) {
+            let action = screen.press(key);
+            self.run_settings_action(action);
+        }
+        self.request_redraw();
+    }
+
+    /// Carry out what the settings screen asked for.
+    fn run_settings_action(&mut self, action: SettingsAction) {
+        match action {
+            SettingsAction::None => {}
+            SettingsAction::Close => self.settings = None,
+            SettingsAction::CheckUpdates => updater::spawn_check(self.proxy.clone(), true),
+            SettingsAction::Save(change) => {
+                let notice = self.apply_change(&change);
+                if let Some(screen) = self.settings.as_mut() {
+                    screen.set_notice(&notice);
+                }
+            }
+        }
+    }
+
+    /// Write one setting to the config file and to the running config. Returns
+    /// the line to show under the list.
+    fn apply_change(&mut self, change: &Change) -> String {
+        use myterm_core::config::toml_string;
+        let (table, key, raw, note) = match change {
+            Change::Shell(shell) => (None, "shell", toml_string(shell), "applies to new tabs"),
+            Change::FontFamily(name) => (
+                Some("font"),
+                "family",
+                toml_string(name),
+                "applies after a restart",
+            ),
+            Change::FontSize(size) => (
+                Some("font"),
+                "size",
+                size.to_string(),
+                "applies after a restart",
+            ),
+            Change::FontBold(on) => (
+                Some("font"),
+                "bold",
+                on.to_string(),
+                "applies after a restart",
+            ),
+            Change::ZshTheme(name) => (
+                Some("shell_integration"),
+                "zsh_theme",
+                toml_string(name),
+                "applies to new tabs",
+            ),
+            Change::BashTheme(name) => (
+                Some("shell_integration"),
+                "oh_my_bash_theme",
+                toml_string(name),
+                "applies to new tabs",
+            ),
+            Change::PoshTheme(name) => (
+                Some("shell_integration"),
+                "oh_my_posh_theme",
+                toml_string(name),
+                "applies to new tabs",
+            ),
+            Change::UpdateCheck(on) => (
+                Some("update"),
+                "check",
+                on.to_string(),
+                "applies at the next start",
+            ),
+        };
+        let path = Config::default_path();
+        if let Err(err) = Config::save_value(&path, table, key, &raw) {
+            return format!("Could not save to {}: {err}", path.display());
+        }
+        let theme = |name: &String| Some(name.clone()).filter(|n| !n.is_empty());
+        match change {
+            Change::Shell(shell) => self.config.shell = Some(shell.clone()),
+            Change::FontFamily(name) => self.config.font.family = name.clone(),
+            Change::FontSize(size) => self.config.font.size = *size,
+            Change::FontBold(on) => self.config.font.bold = *on,
+            Change::ZshTheme(name) => self.config.shell_integration.zsh_theme = theme(name),
+            Change::BashTheme(name) => self.config.shell_integration.oh_my_bash_theme = theme(name),
+            Change::PoshTheme(name) => self.config.shell_integration.oh_my_posh_theme = theme(name),
+            Change::UpdateCheck(on) => self.config.update.check = *on,
+        }
+        format!("Saved; {note}.")
+    }
+
     /// Open the install menu, or close it when already open.
     fn toggle_setup(&mut self) {
         self.picker = None;
         self.help = false;
+        self.settings = None;
         if self.setup.take().is_none() {
             self.setup = Some(SetupMenu::detect(&self.config.resolved_shell()));
         }
@@ -669,6 +810,9 @@ impl App {
                 rows,
             ));
         }
+        if let Some(screen) = &self.settings {
+            return Some(screen.render(cols, rows));
+        }
         match (&self.setup, &self.picker) {
             (Some(menu), _) => Some(menu.render(cols, rows)),
             (None, Some(picker)) => Some(picker.render(cols, rows)),
@@ -766,6 +910,17 @@ impl App {
             self.on_update_key(event);
             return;
         }
+        let settings_chord = (ctrl || (cfg!(target_os = "macos") && self.modifiers.super_key()))
+            && is_character(&event.logical_key, ',');
+        if settings_chord && !event.repeat {
+            self.toggle_settings();
+            return;
+        }
+        if self.settings.is_some() {
+            self.on_settings_key(event);
+            self.show_waiting_update();
+            return;
+        }
         let help_chord =
             ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'h');
         if (help_chord || matches!(event.logical_key, Key::Named(NamedKey::F1))) && !event.repeat {
@@ -848,7 +1003,11 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::UpdateFound(found) => {
                 if self.update.is_some() {
                     // Already looking at an update screen; leave it alone.
-                } else if self.welcome || self.help || self.picker.is_some() || self.setup.is_some()
+                } else if self.welcome
+                    || self.help
+                    || self.settings.is_some()
+                    || self.picker.is_some()
+                    || self.setup.is_some()
                 {
                     self.update_waiting = Some(*found);
                 } else {

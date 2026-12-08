@@ -219,6 +219,14 @@ impl Config {
             Err(err) => return Err(err.into()),
         };
         let updated = set_key_in_text(&existing, table, key, raw);
+        // The edit is line-based, so a file written in a form it does not know
+        // (an inline table, dotted keys) could come out invalid. Never replace
+        // a working file with one that does not load.
+        if let Err(err) = toml::from_str::<Config>(&updated) {
+            return Err(ConfigError::Parse(format!(
+                "cannot change `{key}` automatically ({err}); edit the file by hand"
+            )));
+        }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -345,7 +353,9 @@ fn is_header(line: &str, table: &str) -> bool {
     let rest = line
         .trim()
         .strip_prefix('[')
-        .and_then(|r| r.strip_prefix(table));
+        .map(str::trim_start)
+        .and_then(|r| r.strip_prefix(table))
+        .map(str::trim_start);
     rest.and_then(|r| r.strip_prefix(']'))
         .is_some_and(|after| after.trim().is_empty() || after.trim().starts_with('#'))
 }
@@ -827,5 +837,25 @@ mod tests {
             Some("agnoster")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_editor_cannot_handle_is_left_untouched() {
+        let dir = std::env::temp_dir().join(format!("myterm-guard-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = "font = { size = 12 }\n";
+        std::fs::write(&path, original).unwrap();
+        let result = Config::save_value(&path, Some("font"), "bold", "true");
+        assert!(matches!(result, Err(ConfigError::Parse(_))), "{result:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_table_header_with_inner_spaces_is_still_found() {
+        let out = set_key_in_text("[ font ]\nsize = 12\n", Some("font"), "size", "20");
+        assert_eq!(out, "[ font ]\nsize = 20\n");
     }
 }

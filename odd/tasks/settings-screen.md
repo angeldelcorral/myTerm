@@ -13,10 +13,10 @@ Branch: feat/settings-screen. Delivery: ask-on-risk (user merges/publishes expli
 
 ## Tasks
 
-- T1 (S1,S2,S5) core: key-preserving config writer, `font.bold`, oh-my-bash theme field, theme discovery. inline. pending
-- T2 (S1-S3) core: `SettingsScreen` state, keys, render. inline. pending
-- T3 (S2) app: bold font in renderer. inline. pending
-- T4 (S1-S5) app: open/route keys and clicks, save, check-updates button, help text, README, CHANGELOG. inline. pending
+- [x] T1 (S1,S2,S5) core: key-preserving config writer, `font.bold`, oh-my-bash theme field, theme discovery. inline. done
+- [x] T2 (S1-S3) core: `SettingsScreen` state, keys, render. inline. done
+- [x] T3 (S2) app: bold font in renderer. inline. done
+- [x] T4 (S1-S5) app: open/route keys and clicks, save, check-updates button, help text, README, CHANGELOG. inline. done
 
 ## Log
 

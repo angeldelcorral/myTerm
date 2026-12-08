@@ -120,6 +120,15 @@ fn choice(mut options: Vec<(String, String)>, current: &str) -> Kind {
     Kind::Choice { options, at }
 }
 
+/// The entry of `shells` that is the same program as `current`, else `current`.
+fn known_shell_value(shells: &[String], current: &str) -> String {
+    shells
+        .iter()
+        .find(|s| s.as_str() == current || shell_name(s) == shell_name(current))
+        .cloned()
+        .unwrap_or_else(|| current.to_string())
+}
+
 fn theme_options(themes: &[Theme]) -> Vec<(String, String)> {
     std::iter::once(("(default)".to_string(), String::new()))
         .chain(themes.iter().map(|t| (t.name.clone(), t.value.clone())))
@@ -145,7 +154,8 @@ impl SettingsScreen {
             Row {
                 field: Field::Shell,
                 label: "Shell",
-                kind: choice(shell_options, &shell),
+                // `$SHELL` is a path while the list holds names found on PATH.
+                kind: choice(shell_options, &known_shell_value(shells, &shell)),
             },
             Row {
                 field: Field::FontFamily,
@@ -534,6 +544,20 @@ mod tests {
         assert_eq!(
             s.press(SettingsKey::Left),
             SettingsAction::Save(Change::Shell("/bin/bash".into()))
+        );
+    }
+
+    #[test]
+    fn the_current_shell_path_matches_its_name_in_the_list() {
+        let config = Config {
+            shell: Some("/usr/bin/zsh".into()),
+            ..Config::default()
+        };
+        let shells = ["bash".to_string(), "zsh".to_string()];
+        let mut s = SettingsScreen::new(&config, &shells, &Themes::default(), "1", "c");
+        assert_eq!(
+            s.press(SettingsKey::Right),
+            SettingsAction::Save(Change::Shell("bash".into()))
         );
     }
 

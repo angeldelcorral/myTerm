@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A settings screen (`Ctrl+,`, `Cmd+,` on macOS) to change the font, font size,
+  bold text, shell, the oh-my-zsh, oh-my-bash and oh-my-posh themes and the
+  startup update check, with a button to check for updates and an About section.
+  It works with the keyboard or by clicking a row, and saves every change at
+  once, keeping the comments in `config.toml`.
+- `font.bold` and `shell_integration.oh_my_bash_theme` (exported as
+  `OSH_THEME`) in `config.toml`.
+
 ## [0.4.6] - 2026-12-08
 
 ### Changed

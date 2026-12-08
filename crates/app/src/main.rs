@@ -40,7 +40,7 @@ const RESIZE_ROWS: u16 = 1;
 type Snapshot = (Rect, Grid, Option<(usize, usize)>, bool);
 
 /// Longest folder shown in a tab that is not the active one.
-const SHORT_LABEL: usize = 18;
+const SHORT_LABEL: usize = chrome::MAX_LABEL;
 /// How long the active tab's folder rests before it starts to scroll.
 const MARQUEE_PAUSE_MS: usize = 1500;
 /// How often the scrolling folder moves one character.
@@ -77,7 +77,7 @@ struct App {
     /// A release found in the background while another screen was open.
     update_waiting: Option<myterm_update::Available>,
     /// The folder shown scrolling in the active tab and when it started.
-    marquee: std::cell::RefCell<(String, std::time::Instant)>,
+    marquee: std::cell::RefCell<(usize, String, std::time::Instant)>,
     /// Whether a tab label scrolled in the last frame, so a timer must redraw.
     scrolling: std::cell::Cell<bool>,
     /// When to redraw once more after the last output, so a label that looks
@@ -119,7 +119,11 @@ impl App {
             update: None,
             update_found: None,
             update_waiting: None,
-            marquee: std::cell::RefCell::new((String::new(), std::time::Instant::now())),
+            marquee: std::cell::RefCell::new((
+                usize::MAX,
+                String::new(),
+                std::time::Instant::now(),
+            )),
             scrolling: std::cell::Cell::new(false),
             settle: None,
             update_prefix: updater::install_prefix(),
@@ -641,7 +645,7 @@ impl App {
                     .map(|terminal| terminal.tab_label());
                 match label {
                     Some(TabLabel::Program(name)) => clip(&name, chrome::MAX_LABEL),
-                    Some(TabLabel::Folder(path)) if index == active => self.scrolled(&path),
+                    Some(TabLabel::Folder(path)) if index == active => self.scrolled(index, &path),
                     Some(TabLabel::Folder(path)) => short_path(&path, SHORT_LABEL),
                     None => String::new(),
                 }
@@ -649,20 +653,26 @@ impl App {
             .collect()
     }
 
-    /// `path` as the active tab shows it: whole when it fits, else a window
-    /// that moves along it, starting after a pause.
-    fn scrolled(&self, path: &str) -> String {
+    /// `path` as the active tab shows it. When the tab gets the focus, a long
+    /// folder scrolls by once, after a pause; then, and for any folder it
+    /// changes to later, the tab keeps the last part of it.
+    fn scrolled(&self, index: usize, path: &str) -> String {
+        use myterm_core::tabtitle::short_path;
         let width = chrome::MAX_LABEL;
-        if path.chars().count() <= width {
-            return path.to_string();
-        }
         let mut marquee = self.marquee.borrow_mut();
-        if marquee.0 != path {
-            *marquee = (path.to_string(), std::time::Instant::now());
+        if marquee.0 != index {
+            *marquee = (index, path.to_string(), std::time::Instant::now());
+        }
+        let len = path.chars().count();
+        if marquee.1 != path || len <= width {
+            return short_path(path, width);
+        }
+        let ms = marquee.2.elapsed().as_millis() as usize;
+        let tick = ms.saturating_sub(MARQUEE_PAUSE_MS) / MARQUEE_STEP_MS;
+        if tick > len - width {
+            return short_path(path, width);
         }
         self.scrolling.set(true);
-        let ms = marquee.1.elapsed().as_millis() as usize;
-        let tick = ms.saturating_sub(MARQUEE_PAUSE_MS) / MARQUEE_STEP_MS;
         myterm_core::tabtitle::marquee(path, width, tick)
     }
 

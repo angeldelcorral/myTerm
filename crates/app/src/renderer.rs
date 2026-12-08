@@ -137,7 +137,7 @@ pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 }
 
 /// Text drawn at a cell position of the window, for the tab bar and dividers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Run {
     pub col: usize,
     pub row: usize,
@@ -148,6 +148,8 @@ pub struct Run {
     pub fill: Option<Rgb>,
     /// Height of the run in rows; the text is centered in it.
     pub rows: usize,
+    /// Size of the text relative to the rest, centered in the run's rows.
+    pub scale: f32,
 }
 
 /// Width of the margin on each side of the cells, in cell widths.
@@ -463,12 +465,16 @@ impl Renderer {
 
         // Chrome (tab bar, dividers) goes last so it is painted over the panes.
         for run in runs {
-            let width = (run.text.chars().count() as f32 * cell_width).max(1.0);
-            let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
+            let width = (run.text.chars().count() as f32 * cell_width * run.scale).max(1.0);
+            let metrics = Metrics::new(
+                self.metrics.font_size * run.scale,
+                self.metrics.line_height * run.scale,
+            );
+            let mut buffer = Buffer::new(&mut self.font_system, metrics);
             // A line of box-drawing glyphs can measure a hair wider than its
             // cells; wrapping would drop its last glyph on the row below.
             buffer.set_wrap(Wrap::None);
-            buffer.set_size(Some(width), Some(line_height));
+            buffer.set_size(Some(width), Some(line_height * run.scale));
             let mut attrs = Attrs::new().family(family).color(to_gpu_color(run.color));
             if run.bold || self.bold {
                 attrs = attrs.weight(Weight::BOLD);
@@ -478,7 +484,10 @@ impl Renderer {
             placements.push((
                 buffers.len(),
                 pad + run.col as f32 * cell_width,
-                run.row as f32 * line_height + (run.rows.max(1) - 1) as f32 * line_height / 2.0,
+                run.row as f32 * line_height
+                    + (run.rows.max(1) as f32 - run.scale) * line_height / 2.0
+                    // Enlarged glyphs sit low in their line box; lift them.
+                    - (run.scale - 1.0).max(0.0) * 0.09 * line_height,
                 window_bounds,
             ));
             buffers.push(buffer);

@@ -6,7 +6,7 @@ myTerm is a from-scratch, MIT-licensed terminal focused on one thing: a small,
 predictable, GPU-accelerated core that starts instantly and stays out of your
 way. It is inspired by the ergonomics of iTerm2 but shares no code with it.
 
-> **Status: early development (0.5.1).** The emulation core, PTY bridge and GPU
+> **Status: early development (0.5.2).** The emulation core, PTY bridge and GPU
 > renderer are working and tested. See [Roadmap](#roadmap) for what is not here
 > yet.
 
@@ -247,8 +247,9 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   opens a new one, and the window keeps a margin of two columns on each side.
   A tab says what its focused pane is doing: the program running in it (such as
   `opencode` or `claude`) or, at the prompt, the folder it is in. A tab that is
-  not selected shortens a long folder to `.../last-folder`; the selected tab
-  shows the whole path and scrolls it like a marquee when it does not fit. The
+  not selected shortens a long folder to `.../last-folder`; a tab that gets the
+  focus scrolls a long path once, like a marquee, and then keeps the last
+  folder. Every tab has the same width, whatever it shows. The
   program name needs `/proc` (Linux) or `ps` (macOS); on Windows a tab shows
   the folder when the shell reports it, else the shell's name.
 

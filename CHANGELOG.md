@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-08
+
+### Changed
+
+- A tab scrolls a long folder once, when it gets the focus; after that it keeps
+  the last part of the folder it is in.
+- Every tab has the same width, whatever its label.
+- The settings cog is drawn twice as large.
+
 ## [0.5.1] - 2026-12-08
 
 ### Added

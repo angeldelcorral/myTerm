@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Command-line arguments: `-e <command> [args...]` runs a command in the first
+  tab instead of the shell, `--working-directory <dir>` sets where it starts,
+  and `--help` / `--version` do what they say. An option myTerm does not know is
+  an error (exit status 2) instead of being ignored.
+- On Linux, myTerm can be made the default terminal: a "Default terminal" row in
+  Settings and a `D` choice on the welcome screen. It puts `myterm.desktop`
+  first in `xdg-terminals.list` (the preference list of `xdg-terminal-exec`),
+  keeping the other entries and any per-desktop list, and turning it off gives
+  the choice back to the next terminal.
+
 ## [0.5.2] - 2026-12-08
 
 ### Changed

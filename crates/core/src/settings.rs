@@ -25,6 +25,8 @@ pub enum Change {
     BashTheme(String),
     PoshTheme(String),
     UpdateCheck(bool),
+    /// Make myTerm the terminal other programs open (Linux).
+    DefaultTerminal(bool),
 }
 
 /// What the application must do after a key.
@@ -57,6 +59,7 @@ enum Field {
     ZshTheme,
     BashTheme,
     PoshTheme,
+    DefaultTerminal,
     BackgroundCheck,
     CheckNow,
 }
@@ -214,6 +217,17 @@ impl SettingsScreen {
         }
     }
 
+    /// Add the "Default terminal" row, set to `current`. Only offered where the
+    /// system can do it, so it is added on request rather than always.
+    pub fn with_default_terminal(mut self, current: bool) -> Self {
+        self.rows.push(Row {
+            field: Field::DefaultTerminal,
+            label: "Default terminal",
+            kind: Kind::Toggle(current),
+        });
+        self
+    }
+
     /// Whether a text row is being typed into, so keys are letters, not commands.
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
@@ -239,6 +253,7 @@ impl SettingsScreen {
                 Field::FontFamily,
                 Field::FontSize,
                 Field::FontStyle,
+                Field::DefaultTerminal,
             ]
             .into_iter()
             .filter_map(at),
@@ -375,6 +390,7 @@ impl SettingsScreen {
                 *on = !*on;
                 SettingsAction::Save(match field {
                     Field::FontStyle => Change::FontBold(*on),
+                    Field::DefaultTerminal => Change::DefaultTerminal(*on),
                     _ => Change::UpdateCheck(*on),
                 })
             }
@@ -484,6 +500,29 @@ mod tests {
             "0.5.0",
             "/home/u/.config/myterm/config.toml",
         )
+    }
+
+    #[test]
+    fn the_default_terminal_row_exists_only_when_asked_for() {
+        let plain = text(&screen().render(80, 30));
+        assert!(!plain.contains("Default terminal"));
+        let with = text(&screen().with_default_terminal(false).render(80, 30));
+        assert!(with.contains("Default terminal"));
+    }
+
+    #[test]
+    fn toggling_the_default_terminal_row_reports_the_new_state() {
+        let mut screen = screen().with_default_terminal(false);
+        let last = screen.rows.len() - 1;
+        screen.selected = last;
+        assert_eq!(
+            screen.press(SettingsKey::Enter),
+            SettingsAction::Save(Change::DefaultTerminal(true))
+        );
+        assert_eq!(
+            screen.press(SettingsKey::Right),
+            SettingsAction::Save(Change::DefaultTerminal(false))
+        );
     }
 
     fn text(grid: &Grid) -> String {

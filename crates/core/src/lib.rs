@@ -4,7 +4,9 @@
 //! dependencies so it can be tested headlessly and reused by any frontend.
 
 pub mod cell;
+pub mod cli;
 pub mod config;
+pub mod default_terminal;
 pub mod grid;
 pub mod help;
 pub mod layout;

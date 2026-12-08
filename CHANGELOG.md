@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-08
+
+### Added
+
+- Every tab has a `×` at its right end: click it to close the tab and all its
+  panes.
+
+### Fixed
+
+- Selecting with the mouse no longer shades the blank space after the end of a
+  line, nor empty lines; spaces between characters stay selected.
+
 ## [0.7.1] - 2026-12-08
 
 ### Fixed

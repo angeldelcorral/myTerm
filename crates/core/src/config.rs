@@ -55,6 +55,8 @@ impl Default for UpdateConfig {
 pub struct FontConfig {
     pub family: String,
     pub size: f32,
+    /// Draw all text in bold weight.
+    pub bold: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -86,6 +88,9 @@ pub struct ShellIntegration {
     pub zsh_theme: Option<String>,
     /// Path to an oh-my-posh theme, exported as `POSH_THEME`.
     pub oh_my_posh_theme: Option<String>,
+    /// oh-my-bash theme, exported as `OSH_THEME`. Like `ZSH_THEME`, it only
+    /// takes effect when `~/.bashrc` does not hardcode the value.
+    pub oh_my_bash_theme: Option<String>,
 }
 
 impl Default for Config {
@@ -109,6 +114,7 @@ impl Default for FontConfig {
         Self {
             family: "JetBrainsMono Nerd Font".to_string(),
             size: 14.0,
+            bold: false,
         }
     }
 }
@@ -195,6 +201,33 @@ impl Config {
         Ok(())
     }
 
+    /// Persist `key = raw` inside `[table]` (or at the top level when `table`
+    /// is `None`) of the config at `path`. `raw` is already valid TOML, such as
+    /// the output of [`toml_string`], `14` or `true`.
+    ///
+    /// Like [`Config::save_shell`], only that line is touched: other keys and
+    /// comments are preserved, and the file is replaced atomically.
+    pub fn save_value(
+        path: &Path,
+        table: Option<&str>,
+        key: &str,
+        raw: &str,
+    ) -> Result<(), ConfigError> {
+        let existing = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err.into()),
+        };
+        let updated = set_key_in_text(&existing, table, key, raw);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, updated)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
     /// Load the default config, falling back to built-in defaults.
     pub fn load_default() -> Self {
         Self::load(&Self::default_path()).unwrap_or_default()
@@ -248,6 +281,14 @@ impl Config {
         if let Some(theme) = posh_theme {
             env.insert("POSH_THEME".to_string(), theme.to_string());
         }
+        let bash_theme = self
+            .shell_integration
+            .oh_my_bash_theme
+            .as_deref()
+            .filter(|value| !value.is_empty());
+        if let Some(theme) = bash_theme {
+            env.insert("OSH_THEME".to_string(), theme.to_string());
+        }
         for (key, value) in &self.env {
             env.insert(key.clone(), value.clone());
         }
@@ -281,7 +322,7 @@ impl Config {
 ///
 /// `toml::Value`'s `Display` switches to a multi-line string when the value
 /// contains newlines, which breaks the line-based edit in [`set_shell_in_text`].
-fn toml_string(value: &str) -> String {
+pub fn toml_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for ch in value.chars() {
@@ -296,6 +337,77 @@ fn toml_string(value: &str) -> String {
         }
     }
     out.push('"');
+    out
+}
+
+/// Whether `line` is the header of `table`, such as `[font]`.
+fn is_header(line: &str, table: &str) -> bool {
+    let rest = line
+        .trim()
+        .strip_prefix('[')
+        .and_then(|r| r.strip_prefix(table));
+    rest.and_then(|r| r.strip_prefix(']'))
+        .is_some_and(|after| after.trim().is_empty() || after.trim().starts_with('#'))
+}
+
+/// Return `text` with `key = raw` set inside `table` (top level for `None`).
+///
+/// An existing line for the key is replaced in place. Otherwise the line is
+/// added at the end of the table, or a new table is appended when the file
+/// does not have it yet.
+fn set_key_in_text(text: &str, table: Option<&str>, key: &str, raw: &str) -> String {
+    let new_line = format!("{key} = {raw}");
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let is_any_header = |line: &String| line.trim_start().starts_with('[');
+
+    let (start, end) = match table {
+        None => (
+            0,
+            lines.iter().position(is_any_header).unwrap_or(lines.len()),
+        ),
+        Some(name) => match lines.iter().position(|line| is_header(line, name)) {
+            Some(header) => {
+                let end = lines[header + 1..]
+                    .iter()
+                    .position(is_any_header)
+                    .map_or(lines.len(), |offset| header + 1 + offset);
+                (header + 1, end)
+            }
+            None => {
+                if lines.last().is_some_and(|line| !line.trim().is_empty()) {
+                    lines.push(String::new());
+                }
+                lines.push(format!("[{}]", name));
+                lines.push(new_line);
+                let mut out = lines.join("\n");
+                out.push('\n');
+                return out;
+            }
+        },
+    };
+
+    let existing = lines[start..end].iter().position(|line| {
+        line.trim_start()
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    });
+    match existing {
+        Some(offset) => lines[start + offset] = new_line,
+        None => {
+            // After the last meaningful line of the section, before any blank
+            // lines that separate it from the next table.
+            let mut at = end;
+            while at > start && lines[at - 1].trim().is_empty() {
+                at -= 1;
+            }
+            lines.insert(at, new_line);
+            if table.is_none() && at == end && end < lines.len() - 1 {
+                lines.insert(at + 1, String::new());
+            }
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
     out
 }
 
@@ -637,5 +749,83 @@ mod tests {
         let quoted = toml_string("a\nb\"c\\d\u{7f}");
         assert!(!quoted.contains('\n'));
         assert!(quoted.starts_with('"') && quoted.ends_with('"'));
+    }
+
+    #[test]
+    fn set_key_replaces_a_key_inside_its_table_and_keeps_the_rest() {
+        let text =
+            "# my config\n[font]\nfamily = \"A\"\nsize = 12 # small\n\n[window]\nwidth = 900\n";
+        let out = set_key_in_text(text, Some("font"), "size", "16");
+        assert_eq!(
+            out,
+            "# my config\n[font]\nfamily = \"A\"\nsize = 16\n\n[window]\nwidth = 900\n"
+        );
+    }
+
+    #[test]
+    fn set_key_adds_a_missing_key_at_the_end_of_its_table() {
+        let text = "[font]\nfamily = \"A\"\n\n[window]\nwidth = 900\n";
+        let out = set_key_in_text(text, Some("font"), "bold", "true");
+        assert_eq!(
+            out,
+            "[font]\nfamily = \"A\"\nbold = true\n\n[window]\nwidth = 900\n"
+        );
+    }
+
+    #[test]
+    fn set_key_appends_a_missing_table() {
+        assert_eq!(
+            set_key_in_text("shell = \"zsh\"\n", Some("update"), "check", "false"),
+            "shell = \"zsh\"\n\n[update]\ncheck = false\n"
+        );
+        assert_eq!(
+            set_key_in_text("", Some("font"), "bold", "true"),
+            "[font]\nbold = true\n"
+        );
+    }
+
+    #[test]
+    fn set_key_does_not_touch_the_same_key_in_another_table() {
+        let text = "[window]\nsize = 1\n[font]\nsize = 12\n";
+        let out = set_key_in_text(text, Some("font"), "size", "20");
+        assert_eq!(out, "[window]\nsize = 1\n[font]\nsize = 20\n");
+    }
+
+    #[test]
+    fn set_key_at_the_top_level_goes_before_the_first_table() {
+        let out = set_key_in_text("[font]\nsize = 12\n", None, "scrollback", "500");
+        assert_eq!(out, "scrollback = 500\n\n[font]\nsize = 12\n");
+    }
+
+    #[test]
+    fn every_saved_value_loads_back() {
+        let dir = std::env::temp_dir().join(format!("myterm-save-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        Config::save_value(&path, Some("font"), "family", &toml_string("Fira Code")).unwrap();
+        Config::save_value(&path, Some("font"), "size", "17").unwrap();
+        Config::save_value(&path, Some("font"), "bold", "true").unwrap();
+        Config::save_value(
+            &path,
+            Some("shell_integration"),
+            "oh_my_bash_theme",
+            &toml_string("agnoster"),
+        )
+        .unwrap();
+        Config::save_value(&path, Some("update"), "check", "false").unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.font.family, "Fira Code");
+        assert_eq!(config.font.size, 17.0);
+        assert!(config.font.bold);
+        assert_eq!(
+            config.shell_integration.oh_my_bash_theme.as_deref(),
+            Some("agnoster")
+        );
+        assert!(!config.update.check);
+        assert_eq!(
+            config.shell_env().get("OSH_THEME").map(String::as_str),
+            Some("agnoster")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -16,6 +16,7 @@ pub mod pty;
 pub mod selection;
 pub mod setup;
 pub mod tabs;
+pub mod themes;
 pub mod update;
 pub mod view;
 pub mod vt;

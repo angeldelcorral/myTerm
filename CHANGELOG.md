@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-08
+
+### Changed
+
+- The mouse selection is shaded the same way over any text: one fill and one
+  text color, instead of each cell's own color turned into a block.
+
+### Added
+
+- `selection_background` and `selection_foreground` in `[theme]` set the
+  selection colors. An empty `selection_foreground` picks black or white for
+  contrast.
+
 ## [0.8.0] - 2026-12-08
 
 ### Added

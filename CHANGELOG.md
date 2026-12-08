@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- myTerm looks for an update at every start, at most once every 10 minutes,
+  instead of once a day.
+
 ## [0.4.5] - 2026-12-07
 
 ### Changed

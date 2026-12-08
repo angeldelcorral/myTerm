@@ -14,7 +14,7 @@ use myterm_core::update::{installer_asset, is_newer, Version};
 pub use net::UreqHttp;
 
 /// Seconds between background checks.
-pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
+pub const CHECK_INTERVAL_SECS: u64 = 10 * 60;
 
 const GITHUB_API: &str = "https://api.github.com/repos/angeldelcorral/myTerm/releases/latest";
 const GITHUB_DOWNLOADS: &str = "https://github.com/angeldelcorral/myTerm/releases/download/";

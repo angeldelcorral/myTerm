@@ -89,7 +89,7 @@ pub fn offer_for(found: &Available, open_panes: usize, prefix: &Option<PathBuf>)
 }
 
 /// Look for a new version without blocking the window. A manual check ignores
-/// the daily limit and the skipped version, and reports every outcome.
+/// the time limit and the skipped version, and reports every outcome.
 pub fn spawn_check(proxy: EventLoopProxy<UserEvent>, manual: bool) {
     std::thread::spawn(move || {
         let source = Source::from_env(|name| std::env::var(name).ok());

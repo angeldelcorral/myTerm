@@ -213,14 +213,14 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   `config.toml` (other keys and comments are preserved), so it applies on the
   next launch too.
 
-- Updates in place. At startup (at most once a day, in the background) myTerm
-  asks GitHub whether a newer release exists and, if so, shows an update screen
-  with the release notes and asks "Update now?": `Y` or `Enter` yes, `N` or
+- Updates in place. At every startup (in the background, and at most once every 10
+  minutes so that opening several windows is cheap) myTerm asks GitHub whether
+  a newer release exists and, if so, shows an update screen with the release notes and asks "Update now?": `Y` or `Enter` yes, `N` or
   `Esc` no (it asks again on the next check), `S` skip this version.
   Choosing to update asks you to close myTerm, downloads the installer for your
   system, checks its SHA-256 against the checksum published with the release,
   closes myTerm, and the installer replaces the files and starts myTerm again.
-  `Ctrl+Shift+U` checks right away, ignoring the daily limit and any skipped
+  `Ctrl+Shift+U` checks right away, ignoring the 10-minute limit and any skipped
   version. Only copies put there by the myTerm installer update in place; for
   any other copy (a distro package, a `cargo` build) the screen shows the release
   page instead. Turn the background check off with `[update] check = false` or

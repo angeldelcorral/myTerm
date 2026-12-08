@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Type in every pane of the active tab at once: `Ctrl+Shift+I` (`Cmd+Shift+I`
   on macOS) toggles it. All panes show the active frame and cursor meanwhile,
   and it turns off when you change tabs.
+- Shortcuts can be changed in a `[keys]` table of `config.toml`, by command
+  name, and `myterm --shortcuts` prints every shortcut in effect and any
+  problem with the table (exit status 1 when there is one). The help screen and
+  the welcome screen show the shortcuts in effect.
 
 ### Changed
 

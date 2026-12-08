@@ -21,6 +21,8 @@ pub struct Cli {
     pub help: bool,
     /// Print the version and exit.
     pub version: bool,
+    /// Print every keyboard shortcut and the problems in `[keys]`, then exit.
+    pub shortcuts: bool,
 }
 
 /// A command line myTerm cannot act on.
@@ -52,6 +54,8 @@ Options:
                               Everything after -e belongs to the command.
   --                          Same as -e, for callers that use it as a separator.
   --working-directory DIR     Start the first tab in DIR.
+  --shortcuts                 Print every keyboard shortcut and any problem with
+                              [keys] in config.toml, then exit (status 1 on problems).
   -h, --help                  Print this help and exit.
   -V, --version               Print the version and exit.
 ";
@@ -68,6 +72,7 @@ where
         match arg.as_str() {
             "-h" | "--help" => cli.help = true,
             "-V" | "--version" => cli.version = true,
+            "--shortcuts" => cli.shortcuts = true,
             "-e" | "--" => {
                 let name = if arg == "-e" { "-e" } else { "--" };
                 let command: Vec<String> = args.by_ref().collect();
@@ -104,6 +109,14 @@ mod tests {
     #[test]
     fn no_arguments_means_a_plain_start() {
         assert_eq!(parsed(&[]).unwrap(), Cli::default());
+    }
+
+    #[test]
+    fn shortcuts_is_a_flag_and_stays_inside_a_dash_e_command() {
+        assert!(parsed(&["--shortcuts"]).unwrap().shortcuts);
+        let cli = parsed(&["-e", "ls", "--shortcuts"]).unwrap();
+        assert!(!cli.shortcuts);
+        assert_eq!(cli.command.unwrap(), ["ls", "--shortcuts"]);
     }
 
     #[test]

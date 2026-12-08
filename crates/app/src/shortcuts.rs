@@ -1,9 +1,11 @@
 //! The keyboard shortcuts for tabs and panes.
 //!
-//! A pure table from key, modifiers and platform to an [`Action`]. Anything
-//! that is not listed here is left alone, so it reaches the program running
-//! in the terminal exactly as before.
+//! The bindings themselves are data, in [`Keymap`]. This module turns a key
+//! press into a [`Chord`], looks it up, and adds the tab digits, which are not
+//! configurable. Anything that is not bound is left alone, so it reaches the
+//! program running in the terminal exactly as before.
 
+use myterm_core::keymap::{Chord, Command, Key as ChordKey, Keymap};
 use myterm_core::layout::{Axis, Direction};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -28,102 +30,95 @@ pub enum Action {
     Broadcast,
 }
 
-/// The single character a key produced, lowercased.
-fn letter(key: &Key) -> Option<char> {
-    let Key::Character(text) = key else {
-        return None;
+/// The chord of a key press, or `None` for a key no chord can name.
+pub fn chord_of(key: &Key, mods: ModifiersState) -> Option<Chord> {
+    let named = match key {
+        Key::Character(text) => {
+            let mut chars = text.chars();
+            let first = chars.next()?;
+            chars.next().is_none().then_some(ChordKey::Char(first))?
+        }
+        Key::Named(NamedKey::Tab) => ChordKey::Tab,
+        Key::Named(NamedKey::PageUp) => ChordKey::PageUp,
+        Key::Named(NamedKey::PageDown) => ChordKey::PageDown,
+        Key::Named(NamedKey::ArrowLeft) => ChordKey::Arrow(Direction::Left),
+        Key::Named(NamedKey::ArrowRight) => ChordKey::Arrow(Direction::Right),
+        Key::Named(NamedKey::ArrowUp) => ChordKey::Arrow(Direction::Up),
+        Key::Named(NamedKey::ArrowDown) => ChordKey::Arrow(Direction::Down),
+        Key::Named(NamedKey::F1) => ChordKey::F(1),
+        Key::Named(NamedKey::F2) => ChordKey::F(2),
+        Key::Named(NamedKey::F3) => ChordKey::F(3),
+        Key::Named(NamedKey::F4) => ChordKey::F(4),
+        Key::Named(NamedKey::F5) => ChordKey::F(5),
+        Key::Named(NamedKey::F6) => ChordKey::F(6),
+        Key::Named(NamedKey::F7) => ChordKey::F(7),
+        Key::Named(NamedKey::F8) => ChordKey::F(8),
+        Key::Named(NamedKey::F9) => ChordKey::F(9),
+        Key::Named(NamedKey::F10) => ChordKey::F(10),
+        Key::Named(NamedKey::F11) => ChordKey::F(11),
+        Key::Named(NamedKey::F12) => ChordKey::F(12),
+        _ => return None,
     };
-    let mut chars = text.chars();
-    let first = chars.next()?;
-    chars.next().is_none().then(|| first.to_ascii_lowercase())
+    Some(Chord::of_press(
+        mods.control_key(),
+        mods.shift_key(),
+        mods.alt_key(),
+        mods.super_key(),
+        named,
+    ))
 }
 
-fn direction(key: &Key) -> Option<Direction> {
-    match key {
-        Key::Named(NamedKey::ArrowLeft) => Some(Direction::Left),
-        Key::Named(NamedKey::ArrowRight) => Some(Direction::Right),
-        Key::Named(NamedKey::ArrowUp) => Some(Direction::Up),
-        Key::Named(NamedKey::ArrowDown) => Some(Direction::Down),
-        _ => None,
-    }
+/// What a command does to tabs and panes. The commands that open a screen
+/// are the application's own and map to nothing here.
+fn action_of(command: Command) -> Option<Action> {
+    Some(match command {
+        Command::NewTab => Action::NewTab,
+        Command::ClosePane => Action::ClosePane,
+        Command::NextTab => Action::NextTab,
+        Command::PreviousTab => Action::PreviousTab,
+        Command::SplitSideBySide => Action::Split(Axis::SideBySide),
+        Command::SplitStacked => Action::Split(Axis::Stacked),
+        Command::Focus(dir) => Action::FocusPane(dir),
+        Command::Resize(dir) => Action::ResizePane(dir),
+        Command::Copy => Action::Copy,
+        Command::Paste => Action::Paste,
+        Command::Broadcast => Action::Broadcast,
+        Command::Settings
+        | Command::ShellPicker
+        | Command::SetupMenu
+        | Command::CheckUpdates
+        | Command::Help => return None,
+    })
 }
 
 /// A digit from 1 to 9 as a tab index counting from 0.
 fn tab_digit(key: &Key) -> Option<Action> {
-    let digit = letter(key)?.to_digit(10)?;
-    (1..=9)
-        .contains(&digit)
+    let Key::Character(text) = key else {
+        return None;
+    };
+    let digit = text.chars().next()?.to_digit(10)?;
+    (text.chars().count() == 1 && (1..=9).contains(&digit))
         .then(|| Action::SelectTab(digit as usize - 1))
 }
 
-/// The action bound to this key press, if any. `mac` selects the Cmd-based
-/// bindings; every other platform uses Ctrl+Shift.
-pub fn action_for(key: &Key, mods: ModifiersState, mac: bool) -> Option<Action> {
+/// The action bound to this key press, if any. `mac` selects the Cmd digits
+/// that pick a tab; every other platform uses Alt.
+pub fn action_for(key: &Key, mods: ModifiersState, mac: bool, keymap: &Keymap) -> Option<Action> {
+    if let Some(command) = chord_of(key, mods).and_then(|chord| keymap.lookup(&chord)) {
+        return action_of(command);
+    }
     let (ctrl, shift, alt, sup) = (
         mods.control_key(),
         mods.shift_key(),
         mods.alt_key(),
         mods.super_key(),
     );
-
-    // Ctrl+Tab cycles tabs on every platform.
-    if ctrl && !alt && !sup && matches!(key, Key::Named(NamedKey::Tab)) {
-        return Some(if shift {
-            Action::PreviousTab
-        } else {
-            Action::NextTab
-        });
-    }
-
-    if mac {
-        if sup && !ctrl && !alt {
-            return match (letter(key)?, shift) {
-                ('t', false) => Some(Action::NewTab),
-                ('w', false) => Some(Action::ClosePane),
-                ('d', false) => Some(Action::Split(Axis::SideBySide)),
-                ('d', true) => Some(Action::Split(Axis::Stacked)),
-                ('c', false) => Some(Action::Copy),
-                ('v', false) => Some(Action::Paste),
-                ('i', true) => Some(Action::Broadcast),
-                (']' | '}', true) => Some(Action::NextTab),
-                ('[' | '{', true) => Some(Action::PreviousTab),
-                (_, false) => tab_digit(key),
-                _ => None,
-            };
-        }
-        let dir = direction(key)?;
-        return match (sup, ctrl, alt, shift) {
-            (true, false, true, false) => Some(Action::FocusPane(dir)),
-            (true, true, false, false) => Some(Action::ResizePane(dir)),
-            _ => None,
-        };
-    }
-
-    match (ctrl, shift, alt, sup) {
-        (true, true, false, false) => {
-            if let Some(dir) = direction(key) {
-                return Some(Action::FocusPane(dir));
-            }
-            match letter(key)? {
-                't' => Some(Action::NewTab),
-                'w' => Some(Action::ClosePane),
-                'd' => Some(Action::Split(Axis::SideBySide)),
-                'e' => Some(Action::Split(Axis::Stacked)),
-                'c' => Some(Action::Copy),
-                'v' => Some(Action::Paste),
-                'i' => Some(Action::Broadcast),
-                _ => None,
-            }
-        }
-        (true, true, true, false) => direction(key).map(Action::ResizePane),
-        (true, false, false, false) => match key {
-            Key::Named(NamedKey::PageDown) => Some(Action::NextTab),
-            Key::Named(NamedKey::PageUp) => Some(Action::PreviousTab),
-            _ => None,
-        },
-        (false, false, true, false) => tab_digit(key),
-        _ => None,
-    }
+    let digits = if mac {
+        sup && !ctrl && !alt && !shift
+    } else {
+        alt && !ctrl && !shift && !sup
+    };
+    digits.then(|| tab_digit(key)).flatten()
 }
 
 #[cfg(test)]
@@ -139,7 +134,7 @@ mod tests {
         Key::Character(c.into())
     }
     fn go(key: Key, mods: ModifiersState, mac: bool) -> Option<Action> {
-        action_for(&key, mods, mac)
+        action_for(&key, mods, mac, &Keymap::defaults(mac))
     }
     fn arrow(d: Direction) -> Key {
         Key::Named(match d {

@@ -58,6 +58,17 @@ foreground = "#d8dee9"
 background = "#1e1e2e"
 cursor = "#f5e0dc"
 
+[keys]
+# Keyboard shortcuts, by command name. A chord ("Ctrl+Alt+N"), a list of them,
+# or "none". Modifiers: Ctrl, Shift, Alt, Cmd. Needs Ctrl, Alt or Cmd (or an
+# F key). `myterm --shortcuts` prints what is in effect and any problem.
+# Commands: new-tab, close-pane, next-tab, previous-tab, split-side-by-side,
+# split-stacked, focus-left|right|up|down, resize-left|right|up|down, copy,
+# paste, broadcast, settings, shell-picker, setup-menu, check-updates, help.
+# new-tab = "Ctrl+Alt+N"
+# paste = ["Ctrl+Shift+V", "Alt+V"]
+# broadcast = "none"
+
 [update]
 # Look for a new version in the background (at most once a day) and offer it
 # with its release notes. Set to false to never contact the update server on

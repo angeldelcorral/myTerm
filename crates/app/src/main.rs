@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use clipboard::Clipboard;
+use myterm_core::keymap::{Command, Keymap};
 use myterm_core::layout::{Axis, PaneId, Rect};
 use myterm_core::settings::{Change, SettingsAction, SettingsKey, SettingsScreen, Themes};
 use myterm_core::tabs::{Closed, Tabs};
@@ -105,12 +106,18 @@ struct App {
     /// It only holds while both are unchanged, so it never follows the user
     /// into another tab.
     broadcast: Option<(usize, usize)>,
+    /// The keyboard shortcuts: the defaults with `[keys]` applied.
+    keymap: Keymap,
 }
 
 impl App {
     fn new(config: Config, proxy: EventLoopProxy<UserEvent>) -> Self {
         let theme = Theme::from_config(&config.theme);
         let (tabs, _first_pane) = Tabs::new();
+        let (keymap, problems) = Keymap::new(cfg!(target_os = "macos"), &config.keys);
+        for problem in problems {
+            eprintln!("myterm: {problem}");
+        }
         Self {
             config,
             theme,
@@ -144,6 +151,7 @@ impl App {
             first_command: None,
             first_dir: None,
             broadcast: None,
+            keymap,
         }
     }
 
@@ -915,13 +923,14 @@ impl App {
                 &shell,
                 &path.display().to_string(),
                 default_terminal_supported() && !default_terminal_is_set(),
+                &self.keymap,
                 cols,
                 rows,
             ));
         }
         if self.help {
             return Some(myterm_core::help::render(
-                cfg!(target_os = "macos"),
+                &self.keymap,
                 &Config::default_path().display().to_string(),
                 cols,
                 rows,
@@ -1027,14 +1036,13 @@ impl App {
             self.show_waiting_update();
             return;
         }
-        let ctrl = self.modifiers.control_key();
         if self.update.is_some() {
             self.on_update_key(event);
             return;
         }
-        let settings_chord = (ctrl || (cfg!(target_os = "macos") && self.modifiers.super_key()))
-            && is_character(&event.logical_key, ',');
-        if settings_chord && !event.repeat {
+        let command = shortcuts::chord_of(&event.logical_key, self.modifiers)
+            .and_then(|chord| self.keymap.lookup(&chord));
+        if command == Some(Command::Settings) && !event.repeat {
             self.toggle_settings();
             return;
         }
@@ -1043,9 +1051,7 @@ impl App {
             self.show_waiting_update();
             return;
         }
-        let help_chord =
-            ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'h');
-        if (help_chord || matches!(event.logical_key, Key::Named(NamedKey::F1))) && !event.repeat {
+        if command == Some(Command::Help) && !event.repeat {
             self.toggle_help();
             return;
         }
@@ -1054,17 +1060,17 @@ impl App {
             self.show_waiting_update();
             return;
         }
-        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'u') {
+        if command == Some(Command::CheckUpdates) {
             if self.picker.is_none() && self.setup.is_none() && !event.repeat {
                 updater::spawn_check(self.proxy.clone(), true);
             }
             return;
         }
-        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 's') {
+        if command == Some(Command::ShellPicker) {
             self.toggle_picker();
             return;
         }
-        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'o') {
+        if command == Some(Command::SetupMenu) {
             self.toggle_setup();
             return;
         }
@@ -1083,6 +1089,7 @@ impl App {
             &event.logical_key,
             self.modifiers,
             cfg!(target_os = "macos"),
+            &self.keymap,
         ) {
             // Holding the keys must not open tab after tab or split again and again.
             let once = matches!(
@@ -1299,6 +1306,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(2);
     }
     let config = Config::load_default();
+    if cli.shortcuts {
+        let (keymap, problems) = Keymap::new(cfg!(target_os = "macos"), &config.keys);
+        print!("{}", keymap.report(&problems));
+        std::process::exit(i32::from(!problems.is_empty()));
+    }
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();

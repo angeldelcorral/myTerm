@@ -146,6 +146,7 @@ myterm [OPTIONS] [-e COMMAND [ARGS...]]
 |--------|--------------|
 | `-e COMMAND [ARGS...]` | Run the command in the first tab instead of the shell (everything after `-e` belongs to it; `--` works the same) |
 | `--working-directory DIR` | Start the first tab in `DIR` |
+| `--shortcuts` | Print every keyboard shortcut in effect and any problem with `[keys]` in `config.toml`; exit status 1 when there is one |
 | `-h`, `--help` / `-V`, `--version` | Print the usage or the version |
 
 ### Default terminal (Linux)
@@ -290,11 +291,36 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   Only these combinations are taken: everything else, including `Ctrl+T`,
   `Ctrl+W`, `Ctrl+D` and `Ctrl+Arrows`, still reaches the program in the
   terminal. A pane that is too small is not split. When a shell exits, only its
-  pane closes; the last pane closes the window.
+  pane closes; the last pane closes the window. `Alt+1`..`Alt+9` (`Cmd+1`..`Cmd+9`
+  on macOS) select a tab.
 
   While typing in every pane (`Ctrl+Shift+I`), all panes of the tab show the
   active frame and cursor, and keys and pastes go to each of them. Switching or
   opening tabs turns it off.
+
+  **Change a shortcut** in the `[keys]` table of `config.toml`, by the command's
+  name. The value is a chord (`"Ctrl+Alt+N"`), a list of chords, or `"none"` to
+  leave the command without one. Modifiers are `Ctrl`, `Shift`, `Alt` and `Cmd`
+  (also `Super`), in any order; keys are letters, digits, punctuation, `Tab`,
+  `PageUp`, `PageDown`, `Left`/`Right`/`Up`/`Down` and `F1`..`F12`. A chord needs
+  `Ctrl`, `Alt` or `Cmd` (or be an F key), so a plain letter keeps being typed.
+  Commands: `new-tab`, `close-pane`, `next-tab`, `previous-tab`,
+  `split-side-by-side`, `split-stacked`, `focus-left|right|up|down`,
+  `resize-left|right|up|down`, `copy`, `paste`, `broadcast`, `settings`,
+  `shell-picker`, `setup-menu`, `check-updates`, `help`.
+
+  ```toml
+  [keys]
+  new-tab = "Ctrl+Alt+N"
+  paste = ["Ctrl+Shift+V", "Alt+V"]
+  broadcast = "none"
+  ```
+
+  Run `myterm --shortcuts` to see what is in effect and what is wrong: an
+  unknown command, a chord that does not parse (the command keeps its default),
+  or one chord claimed twice (a command you changed wins over a default). At
+  startup the same problems are printed to stderr. File changes apply the next
+  time myTerm starts.
 
 - Mouse:
   - Drag to select text; double click selects a word, triple click a line. The

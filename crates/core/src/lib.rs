@@ -9,6 +9,7 @@ pub mod config;
 pub mod default_terminal;
 pub mod grid;
 pub mod help;
+pub mod keymap;
 pub mod layout;
 pub mod modes;
 pub mod mouse;

@@ -4,41 +4,79 @@
 //! code and can be tested without a GPU.
 
 use crate::grid::Grid;
+use crate::keymap::{Chord, Command, Key, Keymap};
+use crate::layout::Direction;
 use crate::overlay::{dim_attrs, title_attrs, write_line, write_wrapped};
 
-/// Shortcuts as `(action, non-mac keys, mac keys)`.
-const TABS_AND_PANES: &[(&str, &str, &str)] = &[
-    ("New tab", "Ctrl+Shift+T", "Cmd+T"),
+/// Rows of "Tabs and panes": a label and the commands whose keys it shows.
+/// Directions share one row when their keys differ only by the arrow.
+const TABS_AND_PANES: &[(&str, &[Command])] = &[
+    ("New tab", &[Command::NewTab]),
     (
         "Close pane (last pane closes the tab)",
-        "Ctrl+Shift+W",
-        "Cmd+W",
+        &[Command::ClosePane],
     ),
-    (
-        "Next / previous tab",
-        "Ctrl+Tab / Ctrl+Shift+Tab",
-        "Ctrl+Tab / Ctrl+Shift+Tab",
-    ),
-    ("Split side by side", "Ctrl+Shift+D", "Cmd+D"),
-    ("Split stacked", "Ctrl+Shift+E", "Cmd+Shift+D"),
+    ("Next tab", &[Command::NextTab]),
+    ("Previous tab", &[Command::PreviousTab]),
+    ("Split side by side", &[Command::SplitSideBySide]),
+    ("Split stacked", &[Command::SplitStacked]),
     (
         "Move focus between panes",
-        "Ctrl+Shift+Arrows",
-        "Cmd+Alt+Arrows",
+        &[
+            Command::Focus(Direction::Left),
+            Command::Focus(Direction::Right),
+            Command::Focus(Direction::Up),
+            Command::Focus(Direction::Down),
+        ],
     ),
     (
         "Resize the focused pane",
-        "Ctrl+Shift+Alt+Arrows",
-        "Cmd+Ctrl+Arrows",
+        &[
+            Command::Resize(Direction::Left),
+            Command::Resize(Direction::Right),
+            Command::Resize(Direction::Up),
+            Command::Resize(Direction::Down),
+        ],
     ),
-    ("Copy the selection", "Ctrl+Shift+C", "Cmd+C"),
-    ("Paste", "Ctrl+Shift+V", "Cmd+V"),
+    ("Copy the selection", &[Command::Copy]),
+    ("Paste", &[Command::Paste]),
     (
         "Type in every pane of the tab (toggle)",
-        "Ctrl+Shift+I",
-        "Cmd+Shift+I",
+        &[Command::Broadcast],
     ),
 ];
+
+/// The keys of `commands` as one text: `Ctrl+Shift+Arrows` when four
+/// directions differ only by the arrow, otherwise each command's keys.
+fn keys_of(keymap: &Keymap, commands: &[Command]) -> String {
+    if let [Command::Focus(_) | Command::Resize(_), ..] = commands {
+        let firsts: Vec<Option<&Chord>> =
+            commands.iter().map(|c| keymap.chords(*c).first()).collect();
+        if let Some(Some(left)) = firsts.first() {
+            let same = firsts.iter().all(|c| {
+                c.is_some_and(|c| {
+                    (c.ctrl, c.shift, c.alt, c.sup) == (left.ctrl, left.shift, left.alt, left.sup)
+                })
+            });
+            let arrows = firsts.iter().zip(commands).all(|(c, command)| {
+                let direction = match command {
+                    Command::Focus(d) | Command::Resize(d) => *d,
+                    _ => return false,
+                };
+                c.is_some_and(|c| c.key == Key::Arrow(direction))
+            });
+            if same && arrows {
+                let text = left.display(keymap.is_mac());
+                return format!("{}Arrows", text.trim_end_matches("Left"));
+            }
+        }
+    }
+    commands
+        .iter()
+        .map(|c| keymap.keys_text(*c))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
 
 const MOUSE: &[&str] = &[
     "Drag selects; double click a word, triple click a line",
@@ -46,27 +84,16 @@ const MOUSE: &[&str] = &[
     "Hold Shift to select while a program uses the mouse",
 ];
 
-const SCREENS: &[(&str, &str)] = &[
-    ("Settings (font, shell, themes, updates)", "Ctrl+,"),
-    ("Choose your shell", "Ctrl+Shift+S"),
-    (
-        "Set up shell tools (oh-my-zsh, oh-my-posh...)",
-        "Ctrl+Shift+O",
-    ),
-    ("Check for updates", "Ctrl+Shift+U"),
-    ("This help", "F1 or Ctrl+Shift+H"),
-];
-
 /// Draw the help screen into a fresh `cols` x `rows` grid.
 ///
-/// `mac` selects the Cmd-based bindings; `config_path` is where settings live.
-pub fn render(mac: bool, config_path: &str, cols: usize, rows: usize) -> Grid {
+/// `keymap` holds the shortcuts in effect; `config_path` is where settings live.
+pub fn render(keymap: &Keymap, config_path: &str, cols: usize, rows: usize) -> Grid {
     let mut grid = Grid::new(cols, rows, 0);
     let plain = Default::default();
     write_line(&mut grid, 0, "myTerm help", title_attrs());
 
     write_line(&mut grid, 2, "Settings", title_attrs());
-    let settings_key = if mac { "Cmd+," } else { "Ctrl+," };
+    let settings_key = keymap.keys_text(Command::Settings);
     let mut row = write_wrapped(
         &mut grid,
         3,
@@ -89,7 +116,9 @@ pub fn render(mac: bool, config_path: &str, cols: usize, rows: usize) -> Grid {
     row += 1;
     write_line(&mut grid, row, "Screens", title_attrs());
     row += 1;
-    for (what, keys) in SCREENS {
+    for command in Command::ALL.into_iter().filter(|c| c.is_screen()) {
+        let keys = keymap.keys_text(command);
+        let what = command.describe();
         write_line(&mut grid, row, &format!("  {keys:<22}{what}"), plain);
         row += 1;
     }
@@ -97,9 +126,19 @@ pub fn render(mac: bool, config_path: &str, cols: usize, rows: usize) -> Grid {
     row += 1;
     write_line(&mut grid, row, "Tabs and panes", title_attrs());
     row += 1;
-    for (what, other, apple) in TABS_AND_PANES {
-        let keys = if mac { apple } else { other };
-        write_line(&mut grid, row, &format!("  {keys:<26}{what}"), plain);
+    let rows_keys: Vec<String> = TABS_AND_PANES
+        .iter()
+        .map(|(_, commands)| keys_of(keymap, commands))
+        .collect();
+    // Wide enough for the longest keys, so a long chord never touches its label.
+    let width = rows_keys
+        .iter()
+        .map(|k| k.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 2;
+    for ((what, _), keys) in TABS_AND_PANES.iter().zip(&rows_keys) {
+        write_line(&mut grid, row, &format!("  {keys:<width$}{what}"), plain);
         row += 1;
     }
 
@@ -117,15 +156,26 @@ pub fn render(mac: bool, config_path: &str, cols: usize, rows: usize) -> Grid {
         "Esc, Enter or F1 closes this screen.",
         dim_attrs(),
     );
+    write_wrapped(
+        &mut grid,
+        row + 2,
+        "Change shortcuts under [keys] in config.toml; `myterm --shortcuts` checks them.",
+        dim_attrs(),
+    );
     grid
 }
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{render, Keymap};
 
     fn text(mac: bool, cols: usize, rows: usize) -> String {
-        let grid = render(mac, "/home/u/.config/myterm/config.toml", cols, rows);
+        let grid = render(
+            &Keymap::defaults(mac),
+            "/home/u/.config/myterm/config.toml",
+            cols,
+            rows,
+        );
         (0..grid.rows())
             .map(|r| {
                 grid.screen()[r]
@@ -145,7 +195,10 @@ mod tests {
         assert!(screen.contains("myTerm help"));
         assert!(screen.contains("/home/u/.config/myterm/config.toml"));
         assert!(screen.contains("Ctrl+Shift+S"));
-        assert!(screen.contains("F1 or Ctrl+Shift+H"));
+        assert!(screen.contains("F1 / Ctrl+Shift+H"));
+        assert!(screen.contains("Ctrl+Shift+Arrows"));
+        assert!(screen.contains("Ctrl+Shift+O"));
+        assert!(screen.contains("Ctrl+Shift+I"));
         assert!(screen.contains("Ctrl+Shift+T"));
         assert!(screen.contains("Ctrl+Shift+V"));
         assert!(screen.contains("Hold Shift to select"));
@@ -157,6 +210,26 @@ mod tests {
         let screen = text(true, 100, 50);
         assert!(screen.contains("Cmd+T"));
         assert!(!screen.contains("Ctrl+Shift+W"));
+    }
+
+    #[test]
+    fn the_help_shows_the_shortcuts_in_effect() {
+        use crate::keymap::KeyBinding;
+        let mut keys = std::collections::BTreeMap::new();
+        keys.insert("new-tab".to_string(), KeyBinding::One("Ctrl+Alt+N".into()));
+        let (map, _) = Keymap::new(false, &keys);
+        let grid = render(&map, "/c.toml", 100, 50);
+        let screen: String = (0..grid.rows())
+            .flat_map(|r| grid.screen()[r].iter().map(|c| c.ch).chain(Some('\n')))
+            .collect();
+        assert!(screen.contains("Ctrl+Alt+N"));
+        assert!(!screen.contains("Ctrl+Shift+T "), "the old chord is gone");
+    }
+
+    #[test]
+    fn long_keys_never_touch_their_label() {
+        let screen = text(false, 100, 50);
+        assert!(screen.contains("Ctrl+PageUp  Previous tab"));
     }
 
     #[test]

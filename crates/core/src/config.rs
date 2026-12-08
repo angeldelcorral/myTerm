@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::keymap::KeyBinding;
+
 /// Errors that can occur while loading configuration.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -33,6 +35,8 @@ pub struct Config {
     pub window: WindowConfig,
     pub theme: ThemeConfig,
     pub update: UpdateConfig,
+    /// Keyboard shortcut overrides by command name; see [`crate::keymap`].
+    pub keys: BTreeMap<String, KeyBinding>,
 }
 
 /// Update settings.
@@ -105,6 +109,7 @@ impl Default for Config {
             window: WindowConfig::default(),
             theme: ThemeConfig::default(),
             update: UpdateConfig::default(),
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -931,5 +936,20 @@ mod tests {
             "\"C\"",
         );
         assert_eq!(quoted, "[font]\nfamily = \"C\"\n");
+    }
+
+    #[test]
+    fn keys_accept_one_chord_a_list_or_none() {
+        use crate::keymap::KeyBinding;
+        let config = Config::load_from_str(
+            "[keys]\nnew-tab = \"Ctrl+Alt+N\"\npaste = [\"Alt+V\", \"Ctrl+Shift+V\"]\nbroadcast = \"none\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.keys["new-tab"], KeyBinding::One("Ctrl+Alt+N".into()));
+        assert_eq!(
+            config.keys["paste"],
+            KeyBinding::Many(vec!["Alt+V".into(), "Ctrl+Shift+V".into()])
+        );
+        assert!(Config::default().keys.is_empty());
     }
 }

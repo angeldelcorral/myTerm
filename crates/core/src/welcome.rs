@@ -4,7 +4,16 @@
 //! code and can be tested without a GPU.
 
 use crate::grid::Grid;
+use crate::keymap::{Command, Keymap};
 use crate::overlay::{dim_attrs, title_attrs, write_line, write_wrapped};
+
+/// The first chord of `command`, or `unbound`.
+fn first_keys(keymap: &Keymap, command: Command) -> String {
+    keymap
+        .chords(command)
+        .first()
+        .map_or_else(|| "unbound".to_string(), |c| c.display(keymap.is_mac()))
+}
 
 /// Draw the welcome screen into a fresh `cols` x `rows` grid.
 ///
@@ -16,6 +25,7 @@ pub fn render(
     shell: &str,
     config_path: &str,
     offer_default: bool,
+    keymap: &Keymap,
     cols: usize,
     rows: usize,
 ) -> Grid {
@@ -54,7 +64,12 @@ pub fn render(
     write_line(
         &mut grid,
         next + 2,
-        "Any time: Ctrl+Shift+S (shell), Ctrl+Shift+O (tools), F1 (help and shortcuts).",
+        &format!(
+            "Any time: {} (shell), {} (tools), {} (help and shortcuts).",
+            first_keys(keymap, Command::ShellPicker),
+            first_keys(keymap, Command::SetupMenu),
+            first_keys(keymap, Command::Help),
+        ),
         dim_attrs(),
     );
     write_wrapped(
@@ -80,6 +95,7 @@ mod tests {
             "bash",
             "/home/u/.config/myterm/config.toml",
             offer_default,
+            &crate::keymap::Keymap::defaults(false),
             cols,
             rows,
         );

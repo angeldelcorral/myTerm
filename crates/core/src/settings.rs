@@ -463,8 +463,10 @@ mod tests {
             posh: vec![theme("night")],
         };
         let shells = ["/bin/zsh".to_string(), "/bin/bash".to_string()];
-        let mut config = Config::default();
-        config.shell = Some("/bin/zsh".into());
+        let config = Config {
+            shell: Some("/bin/zsh".into()),
+            ..Config::default()
+        };
         SettingsScreen::new(
             &config,
             &shells,

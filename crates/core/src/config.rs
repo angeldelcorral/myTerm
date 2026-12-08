@@ -220,11 +220,12 @@ impl Config {
         };
         let updated = set_key_in_text(&existing, table, key, raw);
         // The edit is line-based, so a file written in a form it does not know
-        // (an inline table, dotted keys) could come out invalid. Never replace
-        // a working file with one that does not load.
-        if let Err(err) = toml::from_str::<Config>(&updated) {
+        // (an inline table, dotted keys, a multi-line string holding a `[table]`
+        // line) could come out wrong. Only replace a file when the result is
+        // exactly the old one with this one key changed.
+        if !only_changes(&existing, &updated, table, key, raw) {
             return Err(ConfigError::Parse(format!(
-                "cannot change `{key}` automatically ({err}); edit the file by hand"
+                "cannot change `{key}` automatically; edit the file by hand"
             )));
         }
         if let Some(dir) = path.parent() {
@@ -348,6 +349,39 @@ pub fn toml_string(value: &str) -> String {
     out
 }
 
+/// Whether `after` is `before` with `key = raw` set in `table` and nothing else
+/// different, and loads as a [`Config`].
+fn only_changes(before: &str, after: &str, table: Option<&str>, key: &str, raw: &str) -> bool {
+    if toml::from_str::<Config>(after).is_err() {
+        return false;
+    }
+    let (Ok(mut expected), Ok(actual), Ok(value)) = (
+        toml::from_str::<toml::Table>(before),
+        toml::from_str::<toml::Table>(after),
+        toml::from_str::<toml::Table>(&format!("v = {raw}")),
+    ) else {
+        return false;
+    };
+    let Some(value) = value.get("v").cloned() else {
+        return false;
+    };
+    let target = match table {
+        None => Some(&mut expected),
+        Some(name) => match expected
+            .entry(name.to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        {
+            toml::Value::Table(t) => Some(t),
+            _ => None,
+        },
+    };
+    let Some(target) = target else {
+        return false;
+    };
+    target.insert(key.to_string(), value);
+    expected == actual
+}
+
 /// Whether `line` is the header of `table`, such as `[font]`.
 fn is_header(line: &str, table: &str) -> bool {
     let rest = line
@@ -402,7 +436,20 @@ fn set_key_in_text(text: &str, table: Option<&str>, key: &str, raw: &str) -> Str
             .is_some_and(|rest| rest.trim_start().starts_with('='))
     });
     match existing {
-        Some(offset) => lines[start + offset] = new_line,
+        Some(offset) => {
+            let old = &lines[start + offset];
+            // Keep a trailing `# comment` when the old value had no quotes
+            // that could hide a `#`.
+            let comment = old
+                .split_once('=')
+                .map(|(_, value)| value)
+                .filter(|value| !value.contains(['"', '\'']))
+                .and_then(|value| value.find('#').map(|at| value[at..].to_string()));
+            lines[start + offset] = match comment {
+                Some(comment) => format!("{new_line} {comment}"),
+                None => new_line,
+            };
+        }
         None => {
             // After the last meaningful line of the section, before any blank
             // lines that separate it from the next table.
@@ -768,7 +815,7 @@ mod tests {
         let out = set_key_in_text(text, Some("font"), "size", "16");
         assert_eq!(
             out,
-            "# my config\n[font]\nfamily = \"A\"\nsize = 16\n\n[window]\nwidth = 900\n"
+            "# my config\n[font]\nfamily = \"A\"\nsize = 16 # small\n\n[window]\nwidth = 900\n"
         );
     }
 
@@ -857,5 +904,32 @@ mod tests {
     fn a_table_header_with_inner_spaces_is_still_found() {
         let out = set_key_in_text("[ font ]\nsize = 12\n", Some("font"), "size", "20");
         assert_eq!(out, "[ font ]\nsize = 20\n");
+    }
+
+    #[test]
+    fn a_table_line_inside_a_multiline_string_is_never_edited() {
+        let dir = std::env::temp_dir().join(format!("myterm-multi-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = "[env]\nA = \"\"\"\n[font]\nsize = 3\n\"\"\"\n";
+        std::fs::write(&path, original).unwrap();
+        let result = Config::save_value(&path, Some("font"), "size", "16");
+        assert!(matches!(result, Err(ConfigError::Parse(_))), "{result:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_trailing_comment_survives_a_replaced_value() {
+        let out = set_key_in_text("[font]\nsize = 1 # px\n", Some("font"), "size", "16");
+        assert_eq!(out, "[font]\nsize = 16 # px\n");
+        let quoted = set_key_in_text(
+            "[font]\nfamily = \"A # b\"\n",
+            Some("font"),
+            "family",
+            "\"C\"",
+        );
+        assert_eq!(quoted, "[font]\nfamily = \"C\"\n");
     }
 }

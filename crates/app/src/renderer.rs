@@ -393,18 +393,33 @@ impl Renderer {
                 Focus::Only => {}
                 Focus::Inactive => {}
                 Focus::Active => {
+                    // The frame reaches the window edge on the sides where
+                    // the pane ends there: the padding and the pixels left
+                    // over by whole cells belong to the pane.
+                    let left = if view.col == 0 { 0.0 } else { pane_left };
+                    let top = pane_top;
+                    let mut right = pane_left + pane_width;
+                    if window_w as f32 - right < cell_width + pad {
+                        right = window_w as f32;
+                    }
+                    let mut bottom = pane_top + pane_height;
+                    if window_h as f32 - bottom < line_height {
+                        bottom = window_h as f32;
+                    }
+                    let (width, height) = (right - left, bottom - top);
+
                     let ground = mix(self.theme.background, (0, 0, 0), ACTIVE_DARKEN);
-                    boxes.push((pane_left, pane_top, pane_width, pane_height, ground));
+                    boxes.push((left, top, width, height, ground));
                     let t = (cell_width / 2.0).max(3.0);
                     let glow = mix(ground, FOCUS_BORDER, FOCUS_GLOW);
                     // A solid outline with a softer band just inside it.
                     for (inset, color) in [(0.0, FOCUS_BORDER), (t, glow)] {
-                        let (w, h) = (pane_width - 2.0 * inset, pane_height - 2.0 * inset);
+                        let (w, h) = (width - 2.0 * inset, height - 2.0 * inset);
                         for (l, tp, bw, bh) in [
-                            (pane_left + inset, pane_top + inset, w, t),
-                            (pane_left + inset, pane_top + pane_height - inset - t, w, t),
-                            (pane_left + inset, pane_top + inset, t, h),
-                            (pane_left + pane_width - inset - t, pane_top + inset, t, h),
+                            (left + inset, top + inset, w, t),
+                            (left + inset, bottom - inset - t, w, t),
+                            (left + inset, top + inset, t, h),
+                            (right - inset - t, top + inset, t, h),
                         ] {
                             boxes.push((l, tp, bw, bh, color));
                         }

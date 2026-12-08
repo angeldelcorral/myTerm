@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The frame around the active pane now reaches the window edge on the left and
+  at the bottom, as it already did on the right.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

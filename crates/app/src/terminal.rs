@@ -64,13 +64,14 @@ impl Terminal {
     pub fn spawn(
         id: u64,
         config: &Config,
+        cwd: Option<&std::path::Path>,
         cols: u16,
         rows: u16,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Self, String> {
         let shell = config.resolved_shell();
         let env = config.shell_env();
-        let (pty, reader) = PtySession::spawn(&shell, &config.shell_args, cols, rows, &env)
+        let (pty, reader) = PtySession::spawn_in(&shell, &config.shell_args, cwd, cols, rows, &env)
             .map_err(|err| format!("failed to spawn shell: {err}"))?;
 
         let parser = Arc::new(Mutex::new(VtParser::new(

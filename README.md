@@ -6,7 +6,7 @@ myTerm is a from-scratch, MIT-licensed terminal focused on one thing: a small,
 predictable, GPU-accelerated core that starts instantly and stays out of your
 way. It is inspired by the ergonomics of iTerm2 but shares no code with it.
 
-> **Status: early development (0.5.2).** The emulation core, PTY bridge and GPU
+> **Status: early development (0.6.0).** The emulation core, PTY bridge and GPU
 > renderer are working and tested. See [Roadmap](#roadmap) for what is not here
 > yet.
 
@@ -135,6 +135,26 @@ a temporary prefix, and CI runs it on Linux, macOS and Windows.
 The icon lives in `assets/icon/` (`myterm.svg` is the master; run
 `assets/icon/generate.sh` to rebuild the PNG, `.ico` and `.icns` files).
 `packaging/linux/install.sh` is the older script-only installer for Linux.
+
+## Command line
+
+```
+myterm [OPTIONS] [-e COMMAND [ARGS...]]
+```
+
+| Option | What it does |
+|--------|--------------|
+| `-e COMMAND [ARGS...]` | Run the command in the first tab instead of the shell (everything after `-e` belongs to it; `--` works the same) |
+| `--working-directory DIR` | Start the first tab in `DIR` |
+| `-h`, `--help` / `-V`, `--version` | Print the usage or the version |
+
+### Default terminal (Linux)
+
+Settings has a **Default terminal** row (and the welcome screen a `D` choice)
+that puts myTerm first in `~/.config/xdg-terminals.list`, the list
+`xdg-terminal-exec` reads when a launcher or file manager opens a terminal.
+Other entries are kept, and switching it off removes only myTerm's line. It is
+offered only when the desktop entry is installed.
 
 ## Configuration
 

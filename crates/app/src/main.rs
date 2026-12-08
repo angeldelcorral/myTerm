@@ -97,6 +97,10 @@ struct App {
     pointer: mouse::PointerState,
     /// Set when startup failed, so `main` can exit with a non-zero status.
     fatal: bool,
+    /// `-e`: what the first tab runs instead of the shell. Taken once.
+    first_command: Option<Vec<String>>,
+    /// `--working-directory`: where the first tab starts.
+    first_dir: Option<std::path::PathBuf>,
 }
 
 impl App {
@@ -133,6 +137,8 @@ impl App {
             clipboard: Clipboard::default(),
             pointer: mouse::PointerState::default(),
             fatal: false,
+            first_command: None,
+            first_dir: None,
         }
     }
 
@@ -178,9 +184,13 @@ impl App {
         let Some(first_pane) = self.tabs.focused() else {
             return;
         };
+        // A launcher that passed a command wants it, not the welcome screen.
+        let launched_with_command = self.first_command.is_some();
+        let first_config = first_tab_config(&self.config, self.first_command.take());
         let terminal = match Terminal::spawn(
             self.take_session_id(),
-            &self.config,
+            &first_config,
+            self.first_dir.as_deref(),
             cols,
             rows,
             self.proxy.clone(),
@@ -195,7 +205,7 @@ impl App {
 
         self.window = Some(window);
         self.renderer = Some(renderer);
-        self.welcome = Config::is_first_run(&Config::default_path());
+        self.welcome = !launched_with_command && Config::is_first_run(&Config::default_path());
         if updater::background_check_enabled(&self.config, |name| std::env::var(name).ok()) {
             updater::spawn_check(self.proxy.clone(), false);
         }
@@ -315,7 +325,15 @@ impl App {
 
     /// Handle a key on the welcome screen. Every key is consumed.
     fn on_welcome_key(&mut self, event: &KeyEvent) {
-        if is_character(&event.logical_key, 's') {
+        if is_character(&event.logical_key, 'd')
+            && default_terminal_supported()
+            && !default_terminal_is_set()
+        {
+            self.dismiss_welcome();
+            if let Err(err) = set_default_terminal(true) {
+                eprintln!("myterm: could not make myTerm the default terminal: {err}");
+            }
+        } else if is_character(&event.logical_key, 's') {
             self.dismiss_welcome();
             self.toggle_picker();
         } else if is_character(&event.logical_key, 'i') {
@@ -367,13 +385,17 @@ impl App {
                     .map(|dir| myterm_core::themes::posh_themes(&dir))
                     .unwrap_or_default(),
             };
-            self.settings = Some(SettingsScreen::new(
+            let mut screen = SettingsScreen::new(
                 &self.config,
                 &Config::available_shells(),
                 &themes,
                 &updater::current_version().to_string(),
                 &Config::default_path().display().to_string(),
-            ));
+            );
+            if default_terminal_supported() {
+                screen = screen.with_default_terminal(default_terminal_is_set());
+            }
+            self.settings = Some(screen);
         }
         self.request_redraw();
     }
@@ -459,6 +481,13 @@ impl App {
                 toml_string(name),
                 "applies to new tabs",
             ),
+            Change::DefaultTerminal(on) => {
+                return match set_default_terminal(*on) {
+                    Ok(()) if *on => "Saved; myTerm is now the default terminal.".to_string(),
+                    Ok(()) => "Saved; myTerm is no longer the default terminal.".to_string(),
+                    Err(err) => format!("Could not change the default terminal: {err}"),
+                };
+            }
             Change::UpdateCheck(on) => (
                 Some("update"),
                 "check",
@@ -480,6 +509,7 @@ impl App {
             Change::BashTheme(name) => self.config.shell_integration.oh_my_bash_theme = theme(name),
             Change::PoshTheme(name) => self.config.shell_integration.oh_my_posh_theme = theme(name),
             Change::UpdateCheck(on) => self.config.update.check = *on,
+            Change::DefaultTerminal(_) => {}
         }
         format!("Saved; {note}.")
     }
@@ -691,6 +721,7 @@ impl App {
         Terminal::spawn(
             id,
             config,
+            None,
             rect.cols.max(1),
             rect.rows.max(1),
             self.proxy.clone(),
@@ -855,6 +886,7 @@ impl App {
                 myterm_core::setup::TargetOs::current().label(),
                 &shell,
                 &path.display().to_string(),
+                default_terminal_supported() && !default_terminal_is_set(),
                 cols,
                 rows,
             ));
@@ -902,6 +934,7 @@ impl App {
                     focus: Focus::Only,
                 }],
                 &[],
+                &[],
             )
         } else {
             if self.tabs.is_empty() {
@@ -933,6 +966,7 @@ impl App {
                 })
                 .collect();
 
+            let mut rules = Vec::new();
             let mut runs = Vec::new();
             runs.extend(chrome::tab_bar(
                 usize::from(cols),
@@ -943,9 +977,9 @@ impl App {
                 .and_then(|pane| rects.iter().find(|(id, _)| *id == pane))
                 .map(|(_, rect)| *rect);
             if let Some(rect) = focused_rect {
-                runs.extend(chrome::dividers(&layout.dividers(area), rect));
+                rules.extend(chrome::dividers(&layout.dividers(area), rect));
             }
-            renderer.render(&views, &runs)
+            renderer.render(&views, &runs, &rules)
         };
         // The surface was recreated and nothing was painted: draw again.
         if retry {
@@ -1161,12 +1195,84 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
+/// Whether this system lets myTerm be set as the default terminal: Linux with
+/// the desktop entry installed, which is what the preference list refers to.
+fn default_terminal_supported() -> bool {
+    cfg!(target_os = "linux")
+        && myterm_core::default_terminal::entry_installed(
+            &myterm_core::default_terminal::data_dirs(),
+        )
+}
+
+fn current_desktops() -> String {
+    std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()
+}
+
+fn default_terminal_is_set() -> bool {
+    myterm_core::default_terminal::user_config_dir()
+        .is_some_and(|dir| myterm_core::default_terminal::is_default(&dir, &current_desktops()))
+}
+
+/// Make myTerm the default terminal, or give that back to the next one.
+fn set_default_terminal(on: bool) -> std::io::Result<()> {
+    use myterm_core::default_terminal as dt;
+    let dir = dt::user_config_dir().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, "no configuration directory")
+    })?;
+    if on {
+        dt::make_default(&dir, &current_desktops())
+    } else {
+        dt::clear_default(&dir, &current_desktops())
+    }
+}
+
+/// The config for the first tab: with `-e`, the command takes the place of the
+/// shell. Later tabs keep using the configured shell.
+fn first_tab_config(config: &Config, command: Option<Vec<String>>) -> Config {
+    let mut config = config.clone();
+    if let Some(mut command) = command {
+        config.shell = Some(command.remove(0));
+        config.shell_args = command;
+    }
+    config
+}
+
+/// Read the command line. Exits for `--help`, `--version` and bad input.
+fn read_command_line() -> myterm_core::cli::Cli {
+    use myterm_core::cli;
+    let parsed = match cli::parse(std::env::args().skip(1)) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("myterm: {err}\n\n{}", cli::USAGE);
+            std::process::exit(2);
+        }
+    };
+    if parsed.help {
+        print!("{}", cli::USAGE);
+        std::process::exit(0);
+    }
+    if parsed.version {
+        println!("myterm {}", env!("CARGO_PKG_VERSION"));
+        std::process::exit(0);
+    }
+    parsed
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = read_command_line();
+    // Fail early on a directory that is not there, instead of opening a window
+    // whose shell then starts somewhere else.
+    if let Some(dir) = cli.working_directory.as_ref().filter(|d| !d.is_dir()) {
+        eprintln!("myterm: {} is not a directory", dir.display());
+        std::process::exit(2);
+    }
     let config = Config::load_default();
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
     let mut app = App::new(config, proxy);
+    app.first_command = cli.command;
+    app.first_dir = cli.working_directory;
     event_loop.run_app(&mut app)?;
     if app.fatal {
         std::process::exit(1);

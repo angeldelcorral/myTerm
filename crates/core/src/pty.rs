@@ -92,6 +92,19 @@ impl PtySession {
         rows: u16,
         env: &BTreeMap<String, String>,
     ) -> Result<(Self, PtyReader), PtyError> {
+        Self::spawn_in(shell, args, None, cols, rows, env)
+    }
+
+    /// Like [`PtySession::spawn`], starting in `cwd`. Without one the child
+    /// starts in the user's home directory.
+    pub fn spawn_in(
+        shell: &str,
+        args: &[String],
+        cwd: Option<&std::path::Path>,
+        cols: u16,
+        rows: u16,
+        env: &BTreeMap<String, String>,
+    ) -> Result<(Self, PtyReader), PtyError> {
         let system = native_pty_system();
         let pair = system
             .openpty(PtySize {
@@ -105,6 +118,9 @@ impl PtySession {
         let mut command = CommandBuilder::new(shell);
         for arg in args {
             command.arg(arg);
+        }
+        if let Some(dir) = cwd {
+            command.cwd(dir);
         }
         for (key, value) in child_env(env) {
             command.env(key, value);

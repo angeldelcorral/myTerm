@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- Command-line arguments: `-e <command> [args...]` runs a command in the first
+  tab instead of the shell, `--working-directory <dir>` sets where it starts,
+  and `--help` / `--version` do what they say. An option myTerm does not know is
+  an error (exit status 2) instead of being ignored.
+- On Linux, myTerm can be made the default terminal: a "Default terminal" row in
+  Settings and a `D` choice on the welcome screen. It puts `myterm.desktop`
+  first in `xdg-terminals.list` (the preference list of `xdg-terminal-exec`),
+  keeping the other entries and any per-desktop list, and turning it off gives
+  the choice back to the next terminal.
+
+### Changed
+
+- The lines between panes are drawn as solid rectangles instead of text, so they
+  are continuous, with no gaps between rows.
+- With several panes, the active one has the darker background and the others
+  keep the window's lighter one with dimmed text, so the focus reads at a glance.
+
 ## [0.5.2] - 2026-12-08
 
 ### Changed

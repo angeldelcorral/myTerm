@@ -126,6 +126,14 @@ impl Grid {
         lines.join("\n")
     }
 
+    /// Column of the last character of `row` that is not blank, if any.
+    fn last_content_col(&self, row: usize) -> Option<usize> {
+        self.screen()
+            .get(row)?
+            .iter()
+            .rposition(|cell| !matches!(cell.ch, ' ' | '\t' | '\0'))
+    }
+
     /// Like [`Grid::view`], with the selected cells drawn reversed.
     pub fn view_selected(
         &self,
@@ -141,7 +149,14 @@ impl Grid {
                 }
                 let from = if abs == start.0 { start.1 } else { 0 };
                 let to = if abs == end.0 { end.1 } else { view.cols() - 1 };
-                view.reverse_cells(row, from, to);
+                // Blank space after the last character is not text: never shade it.
+                let Some(last) = view.last_content_col(row) else {
+                    continue;
+                };
+                let to = to.min(last);
+                if from <= to {
+                    view.reverse_cells(row, from, to);
+                }
             }
         }
         (view, cursor)
@@ -267,5 +282,23 @@ mod tests {
         assert_eq!(view.abs_row(0), g.abs_row(0) - 1);
         assert_eq!(view.abs_row(1), g.abs_row(0));
         assert_eq!(g.line_at(view.abs_row(0)).unwrap()[0].ch, 'b');
+    }
+
+    #[test]
+    fn blank_space_after_the_text_is_never_shaded() {
+        let g = grid_with(&["ab  cd", "", "x"], 10, 3, 0);
+        let s = select(&g, (0, 0), (2, 9), Granularity::Cell);
+        let (view, _) = g.view_selected(0, Some(&s));
+        let shaded = |r, c| view.cell(r, c).attrs.reverse;
+        assert!(
+            shaded(0, 0) && shaded(0, 2) && shaded(0, 5),
+            "gaps inside text stay"
+        );
+        assert!(
+            !shaded(0, 6) && !shaded(0, 9),
+            "tail of a line is not shaded"
+        );
+        assert!(!shaded(1, 0) && !shaded(1, 5), "empty line is not shaded");
+        assert!(shaded(2, 0) && !shaded(2, 1));
     }
 }

@@ -14,6 +14,7 @@ mod overlay;
 pub mod picker;
 pub mod pty;
 pub mod selection;
+pub mod settings;
 pub mod setup;
 pub mod tabs;
 pub mod themes;

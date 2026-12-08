@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-08
+
+### Fixed
+
+- Selected text is now shaded: dragging with the mouse (or `Ctrl+Shift+C` to
+  copy) shows the selection. Programs' reverse video is drawn too.
+
+### Changed
+
+- The frame around the active pane is a single line as thick as the lines
+  between panes.
+
 ## [0.7.0] - 2026-12-08
 
 ### Added

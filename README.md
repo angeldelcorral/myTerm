@@ -206,6 +206,8 @@ check = true   # false: never look for updates on your own
 foreground = "#d8dee9"
 background = "#1e1e2e"
 cursor = "#f5e0dc"
+selection_background = "#89b4fa"   # fill behind selected text
+selection_foreground = ""          # empty: black or white, whichever reads better
 ```
 
 `[env]` is applied on top of the inherited environment. Theme values set in

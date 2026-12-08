@@ -30,6 +30,9 @@ pub struct Theme {
     pub foreground: Rgb,
     pub background: Rgb,
     pub cursor: Rgb,
+    pub selection_background: Rgb,
+    /// `None` picks black or white for contrast with the background.
+    pub selection_foreground: Option<Rgb>,
 }
 
 impl Default for Theme {
@@ -38,6 +41,8 @@ impl Default for Theme {
             foreground: (0xd8, 0xde, 0xe9),
             background: (0x1e, 0x1e, 0x2e),
             cursor: (0xf5, 0xe0, 0xdc),
+            selection_background: FOCUS_BORDER,
+            selection_foreground: None,
         }
     }
 }
@@ -51,6 +56,9 @@ impl Theme {
             foreground: parse_hex(&config.foreground).unwrap_or(default.foreground),
             background: parse_hex(&config.background).unwrap_or(default.background),
             cursor: parse_hex(&config.cursor).unwrap_or(default.cursor),
+            selection_background: parse_hex(&config.selection_background)
+                .unwrap_or(default.selection_background),
+            selection_foreground: parse_hex(&config.selection_foreground),
         }
     }
 }
@@ -437,11 +445,8 @@ impl Renderer {
                 let mut col = 0usize;
                 while col < cells.len() {
                     let start = col;
-                    let reversed = cells[col].attrs.reverse;
-                    let color = self.cell_color(cells[col].attrs, dim, ground);
-                    if reversed {
-                        // Selected or inverted: the text color becomes the fill.
-                        let fill = self.pane_rgb(cells[col].attrs, dim);
+                    let (fill, color) = self.cell_paint(cells[col].attrs, dim, ground);
+                    if let Some(fill) = fill {
                         boxes.push((
                             pane_left + start as f32 * cell_width,
                             pane_top + row as f32 * line_height,
@@ -452,11 +457,9 @@ impl Renderer {
                     }
                     let mut text = String::new();
                     while col < cells.len()
-                        && cells[col].attrs.reverse == reversed
-                        && self.cell_color(cells[col].attrs, dim, ground) == color
+                        && self.cell_paint(cells[col].attrs, dim, ground) == (fill, color)
                     {
-                        if reversed && col > start {
-                            let fill = self.pane_rgb(cells[col].attrs, dim);
+                        if let Some(fill) = fill.filter(|_| col > start) {
                             boxes.push((
                                 pane_left + col as f32 * cell_width,
                                 pane_top + row as f32 * line_height,
@@ -694,12 +697,21 @@ impl Renderer {
         GpuColor::rgb(r, g, b)
     }
 
-    /// Text color of a cell: reversed cells show the pane's ground on a fill.
-    fn cell_color(&self, attrs: CellAttrs, dim: bool, ground: Rgb) -> GpuColor {
-        if attrs.reverse {
-            to_gpu_color(ground)
+    /// Fill (if any) and text color of a cell. Selected cells always use the
+    /// selection colors, whatever their own colors are; reversed cells show
+    /// the pane's ground on a fill of their text color.
+    fn cell_paint(&self, attrs: CellAttrs, dim: bool, ground: Rgb) -> (Option<Rgb>, GpuColor) {
+        if attrs.selected {
+            let fill = self.theme.selection_background;
+            let text = self
+                .theme
+                .selection_foreground
+                .unwrap_or_else(|| contrast_text(fill));
+            (Some(fill), to_gpu_color(text))
+        } else if attrs.reverse {
+            (Some(self.pane_rgb(attrs, dim)), to_gpu_color(ground))
         } else {
-            self.pane_color(attrs, dim)
+            (None, self.pane_color(attrs, dim))
         }
     }
 }
@@ -711,6 +723,17 @@ fn srgb_to_linear(value: u8) -> f64 {
         v / 12.92
     } else {
         ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Black or white, whichever reads better on `fill`.
+fn contrast_text((r, g, b): Rgb) -> Rgb {
+    let luminance =
+        0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b);
+    if luminance > 0.179 {
+        (0, 0, 0)
+    } else {
+        (0xff, 0xff, 0xff)
     }
 }
 
@@ -915,6 +938,12 @@ mod recovery_tests {
             grid_size(PhysicalSize::new(10, 10), (10.0, 20.0), 30.0).0,
             1
         );
+    }
+
+    #[test]
+    fn selection_text_contrasts_with_any_fill() {
+        assert_eq!(contrast_text((0x89, 0xb4, 0xfa)), (0, 0, 0));
+        assert_eq!(contrast_text((0x20, 0x20, 0x40)), (0xff, 0xff, 0xff));
     }
 
     #[test]

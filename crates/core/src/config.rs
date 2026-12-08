@@ -77,6 +77,10 @@ pub struct ThemeConfig {
     pub foreground: String,
     pub background: String,
     pub cursor: String,
+    /// Fill behind selected text.
+    pub selection_background: String,
+    /// Text color inside the selection; empty picks black or white for contrast.
+    pub selection_foreground: String,
 }
 
 /// Shell integration settings.
@@ -140,6 +144,8 @@ impl Default for ThemeConfig {
             foreground: "#d8dee9".to_string(),
             background: "#1e1e2e".to_string(),
             cursor: "#f5e0dc".to_string(),
+            selection_background: "#89b4fa".to_string(),
+            selection_foreground: String::new(),
         }
     }
 }

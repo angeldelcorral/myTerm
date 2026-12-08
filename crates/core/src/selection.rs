@@ -134,7 +134,7 @@ impl Grid {
             .rposition(|cell| !matches!(cell.ch, ' ' | '\t' | '\0'))
     }
 
-    /// Like [`Grid::view`], with the selected cells drawn reversed.
+    /// Like [`Grid::view`], with the selected cells marked.
     pub fn view_selected(
         &self,
         offset: usize,
@@ -155,7 +155,7 @@ impl Grid {
                 };
                 let to = to.min(last);
                 if from <= to {
-                    view.reverse_cells(row, from, to);
+                    view.select_cells(row, from, to);
                 }
             }
         }
@@ -260,15 +260,15 @@ mod tests {
         let s = select(&g, (0, 0), (0, 2), Granularity::Cell); // "thr"
         let (live, cursor) = g.view_selected(0, Some(&s));
         assert_eq!(live.cell(0, 0).ch, 't');
-        assert!(live.cell(0, 0).attrs.reverse && live.cell(0, 2).attrs.reverse);
-        assert!(!live.cell(0, 3).attrs.reverse);
+        assert!(live.cell(0, 0).attrs.selected && live.cell(0, 2).attrs.selected);
+        assert!(!live.cell(0, 3).attrs.selected);
         assert_eq!(cursor, Some((1, 4)));
         // One line back the view is "two", "three": the selection moved to row 1.
         let (back, cursor) = g.view_selected(1, Some(&s));
         assert_eq!(back.cell(0, 0).ch, 't');
-        assert!(!back.cell(0, 0).attrs.reverse, "\"two\" is not selected");
+        assert!(!back.cell(0, 0).attrs.selected, "\"two\" is not selected");
         assert_eq!(back.cell(1, 0).ch, 't');
-        assert!(back.cell(1, 0).attrs.reverse && back.cell(1, 2).attrs.reverse);
+        assert!(back.cell(1, 0).attrs.selected && back.cell(1, 2).attrs.selected);
         assert_eq!(cursor, None, "the cursor row scrolled out of sight");
         // Asking for more than exists clamps to the oldest line.
         let (oldest, _) = g.view(99);
@@ -289,7 +289,7 @@ mod tests {
         let g = grid_with(&["ab  cd", "", "x"], 10, 3, 0);
         let s = select(&g, (0, 0), (2, 9), Granularity::Cell);
         let (view, _) = g.view_selected(0, Some(&s));
-        let shaded = |r, c| view.cell(r, c).attrs.reverse;
+        let shaded = |r, c| view.cell(r, c).attrs.selected;
         assert!(
             shaded(0, 0) && shaded(0, 2) && shaded(0, 5),
             "gaps inside text stay"

@@ -23,6 +23,8 @@ pub struct Attrs {
     pub underline: bool,
     pub blink: bool,
     pub reverse: bool,
+    /// Part of the mouse selection; set only on views, never by the parser.
+    pub selected: bool,
     pub hidden: bool,
     pub strikethrough: bool,
 }

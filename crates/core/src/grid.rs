@@ -210,12 +210,12 @@ impl Grid {
         self.scrollback.clear();
     }
 
-    /// Toggle `reverse` on the cells of `row` from column `from` to `to`
-    /// (inclusive), used to draw a selection.
-    pub fn reverse_cells(&mut self, row: usize, from: usize, to: usize) {
+    /// Mark the cells of `row` from column `from` to `to` (inclusive) as
+    /// selected, used to draw a selection.
+    pub fn select_cells(&mut self, row: usize, from: usize, to: usize) {
         if let Some(line) = self.screen.get_mut(row) {
             for cell in line.iter_mut().take(to + 1).skip(from) {
-                cell.attrs.reverse = !cell.attrs.reverse;
+                cell.attrs.selected = true;
             }
         }
     }

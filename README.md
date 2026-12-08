@@ -138,7 +138,8 @@ The icon lives in `assets/icon/` (`myterm.svg` is the master; run
 
 ## Configuration
 
-Press `Ctrl+,` (`Cmd+,` on macOS) to open the settings screen, so you never have
+Press `Ctrl+,` (`Cmd+,` on macOS), or click the cog at the left end of the tab
+bar, to open the settings screen, so you never have
 to edit a file: font, font size, bold text, shell, the oh-my-zsh, oh-my-bash and
 oh-my-posh themes (listed from what is installed), whether to look for updates
 at startup, a button to check for updates now, and an About section with the
@@ -244,6 +245,12 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
 - Tabs and split panes, all from the keyboard. Each tab and each pane runs its
   own shell. The tab bar is always visible, with a `+` after the last tab that
   opens a new one, and the window keeps a margin of two columns on each side.
+  A tab says what its focused pane is doing: the program running in it (such as
+  `opencode` or `claude`) or, at the prompt, the folder it is in. A tab that is
+  not selected shortens a long folder to `.../last-folder`; the selected tab
+  shows the whole path and scrolls it like a marquee when it does not fit. The
+  program name needs `/proc` (Linux) or `ps` (macOS); on Windows a tab shows
+  the folder when the shell reports it, else the shell's name.
 
   | Action | Linux / Windows | macOS |
   | ------ | --------------- | ----- |

@@ -220,6 +220,11 @@ impl App {
             return;
         };
         match self.hit_at(cell) {
+            Hit::Tab(crate::chrome::SETTINGS_BUTTON) => {
+                if button == Button::Left {
+                    self.toggle_settings();
+                }
+            }
             Hit::Tab(index) if index >= self.tabs.len() => {
                 // The `+` after the last tab.
                 if button == Button::Left {

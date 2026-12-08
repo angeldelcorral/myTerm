@@ -39,6 +39,15 @@ const RESIZE_ROWS: u16 = 1;
 /// whether it has the keyboard.
 type Snapshot = (Rect, Grid, Option<(usize, usize)>, bool);
 
+/// Longest folder shown in a tab that is not the active one.
+const SHORT_LABEL: usize = 18;
+/// How long the active tab's folder rests before it starts to scroll.
+const MARQUEE_PAUSE_MS: usize = 1500;
+/// How often the scrolling folder moves one character.
+const MARQUEE_STEP_MS: usize = 180;
+/// Redraw this long after the last output, for labels that read the process table.
+const SETTLE_MS: u64 = 600;
+
 /// Application state driven by winit's `ApplicationHandler`.
 struct App {
     config: Config,
@@ -67,6 +76,13 @@ struct App {
     update_found: Option<myterm_update::Available>,
     /// A release found in the background while another screen was open.
     update_waiting: Option<myterm_update::Available>,
+    /// The folder shown scrolling in the active tab and when it started.
+    marquee: std::cell::RefCell<(String, std::time::Instant)>,
+    /// Whether a tab label scrolled in the last frame, so a timer must redraw.
+    scrolling: std::cell::Cell<bool>,
+    /// When to redraw once more after the last output, so a label that looks
+    /// at the process table catches up.
+    settle: Option<std::time::Instant>,
     /// Where the installer put this copy; `None` when it did not.
     update_prefix: Option<std::path::PathBuf>,
     /// The installer running after us. Its standard input is a pipe we hold
@@ -103,6 +119,9 @@ impl App {
             update: None,
             update_found: None,
             update_waiting: None,
+            marquee: std::cell::RefCell::new((String::new(), std::time::Instant::now())),
+            scrolling: std::cell::Cell::new(false),
+            settle: None,
             update_prefix: updater::install_prefix(),
             handoff: None,
             next_session_id: 0,
@@ -606,17 +625,45 @@ impl App {
         })
     }
 
-    /// The text of each tab in the tab bar: the title of its focused pane.
+    /// The text of each tab in the tab bar: the program running in its
+    /// focused pane, or else the folder it is in. The active tab scrolls a
+    /// long folder; the others keep its last part.
     fn tab_labels(&self) -> Vec<String> {
+        use crate::terminal::TabLabel;
+        use myterm_core::tabtitle::{clip, short_path};
+        let active = self.tabs.active_index();
         (0..self.tabs.len())
             .map(|index| {
-                self.tabs
+                let label = self
+                    .tabs
                     .focused_in(index)
                     .and_then(|pane| self.sessions.get(&pane))
-                    .map(|terminal| terminal.tab_title())
-                    .unwrap_or_default()
+                    .map(|terminal| terminal.tab_label());
+                match label {
+                    Some(TabLabel::Program(name)) => clip(&name, chrome::MAX_LABEL),
+                    Some(TabLabel::Folder(path)) if index == active => self.scrolled(&path),
+                    Some(TabLabel::Folder(path)) => short_path(&path, SHORT_LABEL),
+                    None => String::new(),
+                }
             })
             .collect()
+    }
+
+    /// `path` as the active tab shows it: whole when it fits, else a window
+    /// that moves along it, starting after a pause.
+    fn scrolled(&self, path: &str) -> String {
+        let width = chrome::MAX_LABEL;
+        if path.chars().count() <= width {
+            return path.to_string();
+        }
+        let mut marquee = self.marquee.borrow_mut();
+        if marquee.0 != path {
+            *marquee = (path.to_string(), std::time::Instant::now());
+        }
+        self.scrolling.set(true);
+        let ms = marquee.1.elapsed().as_millis() as usize;
+        let tick = ms.saturating_sub(MARQUEE_PAUSE_MS) / MARQUEE_STEP_MS;
+        myterm_core::tabtitle::marquee(path, width, tick)
     }
 
     fn rect_of(&self, pane: PaneId) -> Option<Rect> {
@@ -828,6 +875,7 @@ impl App {
             return;
         };
         let overlay = self.overlay_screen(usize::from(cols), usize::from(rows));
+        self.scrolling.set(false);
         let labels = self.tab_labels();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
@@ -999,7 +1047,11 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Wake => self.request_redraw(),
+            UserEvent::Wake => {
+                self.settle =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(SETTLE_MS));
+                self.request_redraw();
+            }
             UserEvent::UpdateFound(found) => {
                 if self.update.is_some() {
                     // Already looking at an update screen; leave it alone.
@@ -1043,6 +1095,31 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
         }
+    }
+
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) {
+            self.request_redraw();
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let now = std::time::Instant::now();
+        if self.settle.is_some_and(|at| at <= now) {
+            self.settle = None;
+        }
+        let step = self
+            .scrolling
+            .get()
+            .then(|| now + std::time::Duration::from_millis(MARQUEE_STEP_MS as u64));
+        let next = match (step, self.settle) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        event_loop.set_control_flow(match next {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
     }
 
     fn window_event(

@@ -17,6 +17,7 @@ pub mod selection;
 pub mod settings;
 pub mod setup;
 pub mod tabs;
+pub mod tabtitle;
 pub mod themes;
 pub mod update;
 pub mod view;

@@ -122,9 +122,6 @@ pub enum Focus {
 
 /// Outline of the active pane when there are several.
 const FOCUS_BORDER: Rgb = (0x89, 0xb4, 0xfa);
-/// How far the soft band inside the outline moves from the pane's background toward
-/// the outline's color.
-const FOCUS_GLOW: f32 = 0.3;
 /// How far the active pane's background moves toward black.
 const ACTIVE_DARKEN: f32 = 0.6;
 /// How far an inactive pane's text moves toward its background.
@@ -389,6 +386,11 @@ impl Renderer {
             let pane_width = grid.cols() as f32 * cell_width;
             let pane_height = grid.rows() as f32 * line_height;
             let dim = view.focus == Focus::Inactive;
+            let ground = if view.focus == Focus::Active {
+                mix(self.theme.background, (0, 0, 0), ACTIVE_DARKEN)
+            } else {
+                self.theme.background
+            };
             match view.focus {
                 Focus::Only => {}
                 Focus::Inactive => {}
@@ -408,21 +410,16 @@ impl Renderer {
                     }
                     let (width, height) = (right - left, bottom - top);
 
-                    let ground = mix(self.theme.background, (0, 0, 0), ACTIVE_DARKEN);
                     boxes.push((left, top, width, height, ground));
-                    let t = (cell_width / 2.0).max(3.0);
-                    let glow = mix(ground, FOCUS_BORDER, FOCUS_GLOW);
-                    // A solid outline with a softer band just inside it.
-                    for (inset, color) in [(0.0, FOCUS_BORDER), (t, glow)] {
-                        let (w, h) = (width - 2.0 * inset, height - 2.0 * inset);
-                        for (l, tp, bw, bh) in [
-                            (left + inset, top + inset, w, t),
-                            (left + inset, bottom - inset - t, w, t),
-                            (left + inset, top + inset, t, h),
-                            (right - inset - t, top + inset, t, h),
-                        ] {
-                            boxes.push((l, tp, bw, bh, color));
-                        }
+                    // As thick as the lines between panes.
+                    let t = rule_thickness(cell_width);
+                    for (l, tp, bw, bh) in [
+                        (left, top, width, t),
+                        (left, bottom - t, width, t),
+                        (left, top, t, height),
+                        (right - t, top, t, height),
+                    ] {
+                        boxes.push((l, tp, bw, bh, FOCUS_BORDER));
                     }
                 }
             }
@@ -440,9 +437,34 @@ impl Renderer {
                 let mut col = 0usize;
                 while col < cells.len() {
                     let start = col;
-                    let color = self.pane_color(cells[col].attrs, dim);
+                    let reversed = cells[col].attrs.reverse;
+                    let color = self.cell_color(cells[col].attrs, dim, ground);
+                    if reversed {
+                        // Selected or inverted: the text color becomes the fill.
+                        let fill = self.pane_rgb(cells[col].attrs, dim);
+                        boxes.push((
+                            pane_left + start as f32 * cell_width,
+                            pane_top + row as f32 * line_height,
+                            cell_width,
+                            line_height,
+                            fill,
+                        ));
+                    }
                     let mut text = String::new();
-                    while col < cells.len() && self.pane_color(cells[col].attrs, dim) == color {
+                    while col < cells.len()
+                        && cells[col].attrs.reverse == reversed
+                        && self.cell_color(cells[col].attrs, dim, ground) == color
+                    {
+                        if reversed && col > start {
+                            let fill = self.pane_rgb(cells[col].attrs, dim);
+                            boxes.push((
+                                pane_left + col as f32 * cell_width,
+                                pane_top + row as f32 * line_height,
+                                cell_width,
+                                line_height,
+                                fill,
+                            ));
+                        }
                         let cell = cells[col];
                         text.push(if cell.attrs.hidden { ' ' } else { cell.ch });
                         col += 1;
@@ -654,18 +676,31 @@ impl Renderer {
 
     /// The text color of a cell; `dim` fades it toward the background of an
     /// inactive pane.
-    fn pane_color(&self, attrs: CellAttrs, dim: bool) -> GpuColor {
+    fn pane_rgb(&self, attrs: CellAttrs, dim: bool) -> Rgb {
         let rgb = match attrs.fg {
             CellColor::Default => self.theme.foreground,
             CellColor::Indexed(index) => xterm_256(index),
             CellColor::Rgb(r, g, b) => (r, g, b),
         };
-        let (r, g, b) = if dim {
+        if dim {
             mix(rgb, self.theme.background, INACTIVE_FADE)
         } else {
             rgb
-        };
+        }
+    }
+
+    fn pane_color(&self, attrs: CellAttrs, dim: bool) -> GpuColor {
+        let (r, g, b) = self.pane_rgb(attrs, dim);
         GpuColor::rgb(r, g, b)
+    }
+
+    /// Text color of a cell: reversed cells show the pane's ground on a fill.
+    fn cell_color(&self, attrs: CellAttrs, dim: bool, ground: Rgb) -> GpuColor {
+        if attrs.reverse {
+            to_gpu_color(ground)
+        } else {
+            self.pane_color(attrs, dim)
+        }
     }
 }
 

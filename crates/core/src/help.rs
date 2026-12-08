@@ -42,6 +42,7 @@ const MOUSE: &[&str] = &[
 ];
 
 const SCREENS: &[(&str, &str)] = &[
+    ("Settings (font, shell, themes, updates)", "Ctrl+,"),
     ("Choose your shell", "Ctrl+Shift+S"),
     (
         "Set up shell tools (oh-my-zsh, oh-my-posh...)",
@@ -60,11 +61,17 @@ pub fn render(mac: bool, config_path: &str, cols: usize, rows: usize) -> Grid {
     write_line(&mut grid, 0, "myTerm help", title_attrs());
 
     write_line(&mut grid, 2, "Settings", title_attrs());
-    let mut row = write_wrapped(&mut grid, 3, &format!("  Edit {config_path}"), plain);
+    let settings_key = if mac { "Cmd+," } else { "Ctrl+," };
+    let mut row = write_wrapped(
+        &mut grid,
+        3,
+        &format!("  Press {settings_key} to change them on screen, or edit {config_path}"),
+        plain,
+    );
     row = write_wrapped(
         &mut grid,
         row,
-        "  Changes apply the next time myTerm starts. The file may not exist yet: create it.",
+        "  File changes apply the next time myTerm starts. The file may not exist yet: create it.",
         dim_attrs(),
     );
     row = write_wrapped(

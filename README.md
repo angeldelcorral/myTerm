@@ -138,6 +138,16 @@ The icon lives in `assets/icon/` (`myterm.svg` is the master; run
 
 ## Configuration
 
+Press `Ctrl+,` (`Cmd+,` on macOS) to open the settings screen, so you never have
+to edit a file: font, font size, bold text, shell, the oh-my-zsh, oh-my-bash and
+oh-my-posh themes (listed from what is installed), whether to look for updates
+at startup, a button to check for updates now, and an About section with the
+version and the config file's location. Use `Up`/`Down` to pick a setting,
+`Left`/`Right` to change it, `Enter` to type a font name or press a button, or
+click a row. Every change is saved at once to the file below, keeping its
+comments. The shell and the themes apply to new tabs; the font applies after a
+restart.
+
 myTerm reads `$XDG_CONFIG_HOME/myterm/config.toml`, falling back to
 `~/.config/myterm/config.toml`. A fully commented example lives in
 [`docs/config.example.toml`](docs/config.example.toml).
@@ -154,11 +164,13 @@ ZSH_THEME = "agnoster"
 [shell_integration]
 # oh-my-zsh (Linux/macOS) -> ZSH_THEME; oh-my-posh (Windows) -> POSH_THEME.
 zsh_theme = "agnoster"
+# oh_my_bash_theme = "agnoster"          # -> OSH_THEME (oh-my-bash)
 # oh_my_posh_theme = "~/themes/clean.omp.json"
 
 [font]
 family = "monospace"
 size = 14.0
+bold = false
 
 [window]
 width = 1024

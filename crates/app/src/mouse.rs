@@ -71,6 +71,7 @@ impl App {
             || self.picker.is_some()
             || self.setup.is_some()
             || self.update.is_some()
+            || self.settings.is_some()
     }
 
     fn cell_metrics(&self) -> Option<((f32, f32), (u16, u16))> {
@@ -190,6 +191,18 @@ impl App {
             // drag going once it closes.
             if state == ElementState::Released {
                 self.pointer.grab = Grab::None;
+            }
+            // A click on a settings row uses it, unless a notice covers it.
+            if state == ElementState::Pressed
+                && button == MouseButton::Left
+                && self.update.is_none()
+            {
+                let row = self.pointer.cell.map(|(_, row)| usize::from(row));
+                if let (Some(row), Some(screen)) = (row, self.settings.as_mut()) {
+                    let action = screen.click(row);
+                    self.run_settings_action(action);
+                    self.request_redraw();
+                }
             }
             return;
         }

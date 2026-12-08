@@ -22,12 +22,14 @@
 
 # Shell integration themes. These are exported as environment variables:
 #   zsh_theme         -> ZSH_THEME   (oh-my-zsh, Linux/macOS)
+#   oh_my_bash_theme  -> OSH_THEME   (oh-my-bash, Linux/macOS)
 #   oh_my_posh_theme  -> POSH_THEME  (oh-my-posh, Windows)
 # Explicit [env] entries above take precedence.
 #
 # Note: oh-my-zsh only applies ZSH_THEME if ~/.zshrc does not hardcode it.
 [shell_integration]
 # zsh_theme = "agnoster"
+# oh_my_bash_theme = "agnoster"
 # oh_my_posh_theme = "~/themes/clean.omp.json"
 
 # Number of scrollback lines kept in memory.
@@ -42,6 +44,8 @@ scrollback = 10000
 family = "JetBrainsMono Nerd Font"
 # Font size in logical pixels.
 size = 14.0
+# Draw all text in bold weight.
+bold = false
 
 [window]
 width = 1024

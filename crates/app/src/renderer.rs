@@ -165,6 +165,8 @@ pub struct Renderer {
     font_system: FontSystem,
     /// Resolved font family; `None` means the generic monospace family.
     font_family: Option<String>,
+    /// Draw all text in bold weight (`font.bold`).
+    bold: bool,
     swash_cache: SwashCache,
     atlas: TextAtlas,
     viewport: Viewport,
@@ -269,6 +271,7 @@ impl Renderer {
             size,
             font_system,
             font_family,
+            bold: font.bold,
             swash_cache: SwashCache::new(),
             atlas,
             viewport,
@@ -425,7 +428,10 @@ impl Renderer {
                     let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
                     buffer.set_wrap(Wrap::None);
                     buffer.set_size(Some(run_width), Some(line_height));
-                    let attrs = Attrs::new().family(family).color(color);
+                    let mut attrs = Attrs::new().family(family).color(color);
+                    if self.bold {
+                        attrs = attrs.weight(Weight::BOLD);
+                    }
                     buffer.set_text(&text, &attrs, Shaping::Advanced, None);
                     buffer.shape_until_scroll(&mut self.font_system, false);
 
@@ -464,7 +470,7 @@ impl Renderer {
             buffer.set_wrap(Wrap::None);
             buffer.set_size(Some(width), Some(line_height));
             let mut attrs = Attrs::new().family(family).color(to_gpu_color(run.color));
-            if run.bold {
+            if run.bold || self.bold {
                 attrs = attrs.weight(Weight::BOLD);
             }
             buffer.set_text(&run.text, &attrs, Shaping::Advanced, None);

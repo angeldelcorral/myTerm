@@ -232,7 +232,7 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   only, so defaults are not frozen) and it never appears again.
 - Help screen: press `F1` (or `Ctrl+Shift+H`). It shows where `config.toml` lives and every
   shortcut for your platform; `Esc`, `Enter` or `F1` closes it.
-- Set-up menu: press `Ctrl+Shift+I`. It detects your OS and current shell and
+- Set-up menu: press `Ctrl+Shift+O`. It detects your OS and current shell and
   offers only what fits: bash + oh-my-bash and zsh + oh-my-zsh on Linux/macOS,
   oh-my-posh (works on every OS) and, on Windows, PowerShell 7 + oh-my-posh
   (oh-my-zsh/oh-my-bash need WSL or MSYS2). Missing prerequisites (zsh, git,
@@ -285,11 +285,16 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   | Resize the focused pane | `Ctrl+Shift+Alt+Arrows` | `Cmd+Ctrl+Arrows` |
   | Copy the selection | `Ctrl+Shift+C` | `Cmd+C` |
   | Paste | `Ctrl+Shift+V` | `Cmd+V` |
+  | Type in every pane of the active tab (toggle) | `Ctrl+Shift+I` | `Cmd+Shift+I` |
 
   Only these combinations are taken: everything else, including `Ctrl+T`,
   `Ctrl+W`, `Ctrl+D` and `Ctrl+Arrows`, still reaches the program in the
   terminal. A pane that is too small is not split. When a shell exits, only its
   pane closes; the last pane closes the window.
+
+  While typing in every pane (`Ctrl+Shift+I`), all panes of the tab show the
+  active frame and cursor, and keys and pastes go to each of them. Switching or
+  opening tabs turns it off.
 
 - Mouse:
   - Drag to select text; double click selects a word, triple click a line. The

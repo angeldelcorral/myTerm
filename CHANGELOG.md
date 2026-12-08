@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Type in every pane of the active tab at once: `Ctrl+Shift+I` (`Cmd+Shift+I`
+  on macOS) toggles it. All panes show the active frame and cursor meanwhile,
+  and it turns off when you change tabs.
+
+### Changed
+
+- The set-up menu moved from `Ctrl+Shift+I` to `Ctrl+Shift+O`.
+
 ### Fixed
 
 - The frame around the active pane now reaches the window edge on the left and

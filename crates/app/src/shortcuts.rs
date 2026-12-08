@@ -24,6 +24,8 @@ pub enum Action {
     Copy,
     /// Type the clipboard's text into the focused pane.
     Paste,
+    /// Send what is typed to every pane of the active tab, or stop doing so.
+    Broadcast,
 }
 
 /// The single character a key produced, lowercased.
@@ -82,6 +84,7 @@ pub fn action_for(key: &Key, mods: ModifiersState, mac: bool) -> Option<Action> 
                 ('d', true) => Some(Action::Split(Axis::Stacked)),
                 ('c', false) => Some(Action::Copy),
                 ('v', false) => Some(Action::Paste),
+                ('i', true) => Some(Action::Broadcast),
                 (']' | '}', true) => Some(Action::NextTab),
                 ('[' | '{', true) => Some(Action::PreviousTab),
                 (_, false) => tab_digit(key),
@@ -108,6 +111,7 @@ pub fn action_for(key: &Key, mods: ModifiersState, mac: bool) -> Option<Action> 
                 'e' => Some(Action::Split(Axis::Stacked)),
                 'c' => Some(Action::Copy),
                 'v' => Some(Action::Paste),
+                'i' => Some(Action::Broadcast),
                 _ => None,
             }
         }
@@ -151,6 +155,13 @@ mod tests {
         Direction::Up,
         Direction::Down,
     ];
+
+    #[test]
+    fn broadcast_toggles_with_ctrl_shift_i_and_cmd_shift_i() {
+        assert_eq!(go(ch("I"), CTRL | SHIFT, false), Some(Action::Broadcast));
+        assert_eq!(go(ch("i"), SUPER | SHIFT, true), Some(Action::Broadcast));
+        assert_eq!(go(ch("i"), CTRL, false), None);
+    }
 
     #[test]
     fn ctrl_shift_letters_drive_tabs_and_splits_off_macos() {
@@ -285,7 +296,7 @@ mod tests {
     #[test]
     fn the_menu_shortcuts_stay_with_their_owner() {
         assert_eq!(go(ch("S"), CTRL | SHIFT, false), None);
-        assert_eq!(go(ch("I"), CTRL | SHIFT, false), None);
+        assert_eq!(go(ch("O"), CTRL | SHIFT, false), None);
     }
 
     #[test]

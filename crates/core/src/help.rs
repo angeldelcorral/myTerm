@@ -33,6 +33,11 @@ const TABS_AND_PANES: &[(&str, &str, &str)] = &[
     ),
     ("Copy the selection", "Ctrl+Shift+C", "Cmd+C"),
     ("Paste", "Ctrl+Shift+V", "Cmd+V"),
+    (
+        "Type in every pane of the tab (toggle)",
+        "Ctrl+Shift+I",
+        "Cmd+Shift+I",
+    ),
 ];
 
 const MOUSE: &[&str] = &[
@@ -46,7 +51,7 @@ const SCREENS: &[(&str, &str)] = &[
     ("Choose your shell", "Ctrl+Shift+S"),
     (
         "Set up shell tools (oh-my-zsh, oh-my-posh...)",
-        "Ctrl+Shift+I",
+        "Ctrl+Shift+O",
     ),
     ("Check for updates", "Ctrl+Shift+U"),
     ("This help", "F1 or Ctrl+Shift+H"),

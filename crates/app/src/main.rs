@@ -101,6 +101,10 @@ struct App {
     first_command: Option<Vec<String>>,
     /// `--working-directory`: where the first tab starts.
     first_dir: Option<std::path::PathBuf>,
+    /// Broadcast mode: `(active tab, tab count)` when it was switched on.
+    /// It only holds while both are unchanged, so it never follows the user
+    /// into another tab.
+    broadcast: Option<(usize, usize)>,
 }
 
 impl App {
@@ -139,6 +143,7 @@ impl App {
             fatal: false,
             first_command: None,
             first_dir: None,
+            broadcast: None,
         }
     }
 
@@ -809,6 +814,12 @@ impl App {
             Action::Split(axis) => self.split(axis),
             Action::Copy => self.copy_selection(),
             Action::Paste => self.paste(),
+            Action::Broadcast => {
+                self.broadcast = match self.broadcast_on() {
+                    true => None,
+                    false => Some((self.tabs.active_index(), self.tabs.len())),
+                };
+            }
             Action::FocusPane(dir) => {
                 if let Some(area) = self.pane_area() {
                     self.tabs.focus_direction(dir, area);
@@ -840,6 +851,21 @@ impl App {
         }
     }
 
+    /// Whether typing goes to every pane of the active tab.
+    fn broadcast_on(&self) -> bool {
+        self.broadcast == Some((self.tabs.active_index(), self.tabs.len()))
+    }
+
+    /// The panes that receive typed input: all of the active tab while
+    /// broadcasting, otherwise only the focused one.
+    fn input_panes(&self) -> Vec<PaneId> {
+        if self.broadcast_on() {
+            self.tabs.active_layout().panes()
+        } else {
+            self.tabs.focused().into_iter().collect()
+        }
+    }
+
     /// Type the clipboard's text into the focused pane.
     fn paste(&mut self) {
         let text = match self.clipboard.get_text() {
@@ -853,10 +879,12 @@ impl App {
         if bytes.is_empty() {
             return;
         }
-        if let Some(terminal) = self.focused_terminal() {
-            let bracketed = terminal.modes().bracketed_paste;
-            terminal.typed();
-            terminal.write(&clipboard::bracket(bytes, bracketed));
+        for pane in self.input_panes() {
+            if let Some(terminal) = self.sessions.get_mut(&pane) {
+                let bracketed = terminal.modes().bracketed_paste;
+                terminal.typed();
+                terminal.write(&clipboard::bracket(bytes.clone(), bracketed));
+            }
         }
     }
 
@@ -951,16 +979,18 @@ impl App {
                 })
                 .collect();
             let several = snapshots.len() > 1;
+            let broadcasting = self.broadcast == Some((self.tabs.active_index(), self.tabs.len()));
             let views: Vec<PaneView<'_>> = snapshots
                 .iter()
                 .map(|(rect, grid, cursor, is_focused)| PaneView {
                     grid,
-                    cursor: is_focused.then_some(*cursor).flatten(),
+                    cursor: (*is_focused || broadcasting).then_some(*cursor).flatten(),
                     col: usize::from(rect.col),
                     row: usize::from(rect.row),
                     focus: match (several, is_focused) {
                         (false, _) => Focus::Only,
                         (true, true) => Focus::Active,
+                        (true, false) if broadcasting => Focus::Active,
                         (true, false) => Focus::Inactive,
                     },
                 })
@@ -1034,7 +1064,7 @@ impl App {
             self.toggle_picker();
             return;
         }
-        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'i') {
+        if ctrl && self.modifiers.shift_key() && is_character(&event.logical_key, 'o') {
             self.toggle_setup();
             return;
         }
@@ -1070,9 +1100,11 @@ impl App {
             .focused_terminal()
             .is_some_and(|t| t.modes().app_cursor_keys);
         if let Some(bytes) = keys::encode(&event.logical_key, text, self.modifiers, app_cursor) {
-            if let Some(terminal) = self.focused_terminal() {
-                terminal.typed();
-                terminal.write(&bytes);
+            for pane in self.input_panes() {
+                if let Some(terminal) = self.sessions.get_mut(&pane) {
+                    terminal.typed();
+                    terminal.write(&bytes);
+                }
             }
         }
     }

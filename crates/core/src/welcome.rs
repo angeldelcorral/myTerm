@@ -54,7 +54,7 @@ pub fn render(
     write_line(
         &mut grid,
         next + 2,
-        "Any time: Ctrl+Shift+S (shell), Ctrl+Shift+I (tools), F1 (help and shortcuts).",
+        "Any time: Ctrl+Shift+S (shell), Ctrl+Shift+O (tools), F1 (help and shortcuts).",
         dim_attrs(),
     );
     write_wrapped(

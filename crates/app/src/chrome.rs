@@ -27,6 +27,8 @@ const GEAR_SCALE: f32 = 2.0;
 const NEW_TAB: &str = "  +  ";
 /// Blank columns on each side of a tab's text.
 const PAD: &str = "    ";
+/// The end of a tab's text: the close button with air around it.
+const CLOSE_TAIL: &str = "  \u{00d7} ";
 /// Width of every tab's label field, in characters. Tabs are all this wide,
 /// whatever they show.
 pub const MAX_LABEL: usize = 20;
@@ -42,7 +44,11 @@ fn tab_text(index: usize, label: &str) -> String {
     } else {
         label.to_string()
     };
-    format!("{PAD}{} {name:<MAX_LABEL$}{PAD}", index + 1, name = name)
+    format!(
+        "{PAD}{} {name:<MAX_LABEL$}{CLOSE_TAIL}",
+        index + 1,
+        name = name
+    )
 }
 
 /// Where each visible tab sits in a bar `cols` wide: its index, first column
@@ -96,6 +102,24 @@ pub fn tab_at(spans: &[(usize, usize, usize)], col: usize) -> Option<usize> {
     spans
         .iter()
         .find(|(_, start, width)| col >= *start && col < start + width)
+        .map(|(index, _, _)| *index)
+}
+
+/// Whether the tab at span `index` is drawn in full, close button included:
+/// every tab's text has the same width whatever its label.
+fn drawn_in_full(index: usize, width: usize) -> bool {
+    index != SETTINGS_BUTTON && width == tab_text(index, "").chars().count()
+}
+
+/// The tab whose close button is at column `col` of the bar, if any. The
+/// button is the `x` and the blank column on each side of it.
+pub fn close_at(spans: &[(usize, usize, usize)], col: usize) -> Option<usize> {
+    spans
+        .iter()
+        .find(|&&(index, start, width)| {
+            let end = start + width;
+            drawn_in_full(index, width) && col + 3 >= end && col < end
+        })
         .map(|(index, _, _)| *index)
 }
 
@@ -251,9 +275,9 @@ mod tests {
         assert_eq!(
             texts,
             vec![
-                format!("    1 {:<20}    ", "zsh"),
-                format!("    2 {:<20}    ", "bash"),
-                format!("    3 {:<20}    ", "fish"),
+                format!("    1 {:<20}  \u{00d7} ", "zsh"),
+                format!("    2 {:<20}  \u{00d7} ", "bash"),
+                format!("    3 {:<20}  \u{00d7} ", "fish"),
                 "  +  ".to_string()
             ]
         );
@@ -295,6 +319,38 @@ mod tests {
     }
 
     #[test]
+    fn each_tab_ends_with_a_close_button_that_clicks_close_that_tab() {
+        let names = labels(&["zsh", "bash"]);
+        let all = tab_spans(120, &names, 0);
+        let (_, start, width) = all[1];
+        let cross = start + width - 2;
+        assert_eq!(close_at(&all, cross), Some(0));
+        assert_eq!(close_at(&all, cross - 1), Some(0), "blank before the x");
+        assert_eq!(close_at(&all, cross + 1), Some(0), "blank after the x");
+        assert_eq!(close_at(&all, cross - 2), None, "the label selects the tab");
+        let (_, next, next_width) = all[2];
+        assert_eq!(close_at(&all, next + next_width - 2), Some(1));
+        assert_eq!(close_at(&all, next), None, "the next tab's start");
+    }
+
+    #[test]
+    fn the_gear_and_the_plus_have_no_close_button() {
+        let all = tab_spans(120, &labels(&["zsh"]), 0);
+        let (_, gear, gear_width) = all[0];
+        let (_, plus, plus_width) = all[2];
+        assert_eq!(close_at(&all, gear + gear_width - 1), None);
+        assert_eq!(close_at(&all, plus + plus_width - 1), None);
+    }
+
+    #[test]
+    fn a_tab_cut_short_by_the_window_has_no_close_button() {
+        let all = tab_spans(GEAR_COLS + 12, &labels(&["zsh"]), 0);
+        let (_, start, width) = all[1];
+        assert!(width < 30);
+        assert_eq!(close_at(&all, start + width - 1), None);
+    }
+
+    #[test]
     fn a_long_label_is_cut_with_an_ellipsis() {
         let runs = bar(
             80,
@@ -303,7 +359,7 @@ mod tests {
         );
         assert_eq!(
             runs[0].text,
-            format!("    1 {}\u{2026}    ", "/home/user/projects")
+            format!("    1 {}\u{2026}  \u{00d7} ", "/home/user/projects")
         );
     }
 

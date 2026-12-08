@@ -155,6 +155,13 @@ impl Tabs {
         Closed::Tab
     }
 
+    /// The panes of the tab at `index`; empty when there is no such tab.
+    pub fn panes_of(&self, index: usize) -> Vec<PaneId> {
+        self.tabs
+            .get(index)
+            .map_or_else(Vec::new, |tab| tab.layout.panes())
+    }
+
     /// Position of the tab that holds `pane`.
     pub fn tab_of(&self, pane: PaneId) -> Option<usize> {
         self.tabs
@@ -314,6 +321,15 @@ mod tests {
         assert_eq!(t.close_pane(b), Closed::Pane);
         assert_eq!(t.all_panes(), vec![a]);
         assert_eq!(t.focused(), Some(a));
+    }
+
+    #[test]
+    fn the_panes_of_a_tab_are_listed_by_position() {
+        let (mut t, a) = Tabs::new();
+        let b = t.new_tab();
+        assert_eq!(t.panes_of(0), vec![a]);
+        assert_eq!(t.panes_of(1), vec![b]);
+        assert!(t.panes_of(2).is_empty());
     }
 
     #[test]

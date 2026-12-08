@@ -806,6 +806,13 @@ impl App {
         }
     }
 
+    /// Close every pane of the tab at `index`; the last tab closing exits.
+    pub fn close_tab(&mut self, event_loop: &ActiveEventLoop, index: usize) {
+        for pane in self.tabs.panes_of(index) {
+            self.close_pane(event_loop, pane, true);
+        }
+    }
+
     fn run_action(&mut self, event_loop: &ActiveEventLoop, action: Action) {
         match action {
             Action::NewTab => self.new_tab(),
@@ -1227,7 +1234,9 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.on_cursor_moved(position.x, position.y)
             }
-            WindowEvent::MouseInput { state, button, .. } => self.on_mouse_button(state, button),
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.on_mouse_button(event_loop, state, button)
+            }
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
             _ => {}
         }

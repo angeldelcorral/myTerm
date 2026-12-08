@@ -45,6 +45,8 @@ pub fn clamped_cell(x: f64, y: f64, cell: (f32, f32), size: (u16, u16)) -> (u16,
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
     Tab(usize),
+    /// The close button of a tab.
+    TabClose(usize),
     /// A divider between panes, with its place and the axis it splits.
     Divider(Rect, Axis),
     Pane(PaneId, Rect),
@@ -68,6 +70,9 @@ pub fn hit(
     let (col, row) = cell;
     if let Some(spans) = tab_spans {
         if row < chrome::BAR_ROWS {
+            if let Some(index) = chrome::close_at(spans, usize::from(col)) {
+                return Hit::TabClose(index);
+            }
             return chrome::tab_at(spans, usize::from(col)).map_or(Hit::Nothing, Hit::Tab);
         }
     }
@@ -212,6 +217,17 @@ mod tests {
         }];
         let spans = [(0usize, 0usize, 8usize), (1, 8, 8)];
         let at = |c, r| hit((c, r), Some(&spans), &panes, &dividers);
+        let full = chrome::tab_spans(120, &["a".to_string()], 0);
+        let (_, start, width) = full[1];
+        assert_eq!(
+            hit(
+                ((start + width - 2) as u16, 1),
+                Some(&full),
+                &panes,
+                &dividers
+            ),
+            Hit::TabClose(0)
+        );
         assert_eq!(at(3, 0), Hit::Tab(0));
         assert_eq!(
             at(3, 1),

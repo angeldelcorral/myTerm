@@ -7,6 +7,7 @@ use std::time::Instant;
 use myterm_core::layout::{Axis, PaneId, Rect};
 use myterm_core::mouse::{encode, Button, MouseEvent, MouseKind};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+use winit::event_loop::ActiveEventLoop;
 
 use crate::pointer::{self, Clicks, Hit, Wheel};
 use crate::App;
@@ -185,7 +186,12 @@ impl App {
         }
     }
 
-    pub fn on_mouse_button(&mut self, state: ElementState, button: MouseButton) {
+    pub fn on_mouse_button(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        state: ElementState,
+        button: MouseButton,
+    ) {
         if self.overlay_open() {
             // A screen opened mid-drag would swallow the release and leave the
             // drag going once it closes.
@@ -210,12 +216,12 @@ impl App {
             return;
         };
         match state {
-            ElementState::Pressed => self.on_press(mapped),
+            ElementState::Pressed => self.on_press(event_loop, mapped),
             ElementState::Released => self.on_release(mapped),
         }
     }
 
-    fn on_press(&mut self, button: Button) {
+    fn on_press(&mut self, event_loop: &ActiveEventLoop, button: Button) {
         let Some(cell) = self.pointer.cell else {
             return;
         };
@@ -229,6 +235,11 @@ impl App {
                 // The `+` after the last tab.
                 if button == Button::Left {
                     self.new_tab();
+                }
+            }
+            Hit::TabClose(index) => {
+                if button == Button::Left {
+                    self.close_tab(event_loop, index);
                 }
             }
             Hit::Tab(index) => {

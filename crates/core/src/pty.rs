@@ -47,6 +47,27 @@ fn child_env(user: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     env
 }
 
+/// The name of the program a process runs, read from its command line.
+#[cfg(target_os = "linux")]
+fn process_name(pid: u32) -> Option<String> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    crate::tabtitle::program_name(&cmdline)
+}
+
+/// The name of the program a process runs, asked of `ps`.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_name(pid: u32) -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    // `ps` joins the arguments with spaces, so only the executable can be told
+    // apart reliably: take the first word.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.split_whitespace().next()?;
+    crate::tabtitle::program_name(first.as_bytes())
+}
+
 /// An interactive PTY session running a child process.
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
@@ -148,6 +169,25 @@ impl PtySession {
     /// The child's process id, when the platform exposes one.
     pub fn process_id(&self) -> Option<u32> {
         self.child.process_id()
+    }
+
+    /// The program in the foreground of this terminal, when it is not the shell
+    /// itself (for example `opencode`). `None` while the shell is waiting at its
+    /// prompt, and on platforms that cannot tell.
+    pub fn foreground_program(&self) -> Option<String> {
+        #[cfg(unix)]
+        {
+            let group = self.master.process_group_leader()?;
+            let shell = i32::try_from(self.child.process_id()?).ok()?;
+            if group <= 0 || group == shell {
+                return None;
+            }
+            process_name(u32::try_from(group).ok()?)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
     }
 
     /// Non-blocking check for child exit.
@@ -270,5 +310,36 @@ mod tests {
         assert_eq!(env.get("TERM").map(String::as_str), Some("vt100"));
         assert_eq!(env.get("COLORTERM").map(String::as_str), Some("truecolor"));
         assert_eq!(env.get("ZSH_THEME").map(String::as_str), Some("agnoster"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_foreground_program_is_named_while_it_runs_and_gone_after() {
+        let (mut session, mut reader) =
+            PtySession::spawn("/bin/sh", &["-i".to_string()], 80, 24, &BTreeMap::new())
+                .expect("spawn");
+        // Keep the PTY drained so the shell never blocks on output.
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while std::io::Read::read(&mut reader, &mut buf).is_ok_and(|n| n > 0) {}
+        });
+        let wait_for = |session: &PtySession, want: Option<&str>| {
+            for _ in 0..300 {
+                if session.foreground_program().as_deref() == want {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(wait_for(&session, None), "an idle shell has no program");
+        session.write_all(b"sleep 3\n").unwrap();
+        assert!(
+            wait_for(&session, Some("sleep")),
+            "sleep is in the foreground"
+        );
+        session.write_all(&[0x03]).unwrap();
+        assert!(wait_for(&session, None), "back at the prompt after Ctrl+C");
+        let _ = session.kill();
     }
 }

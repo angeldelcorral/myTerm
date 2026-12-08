@@ -114,19 +114,19 @@ pub struct PaneView<'a> {
 pub enum Focus {
     /// The only pane: drawn plainly.
     Only,
-    /// The pane that gets the keyboard: outlined.
+    /// The pane that gets the keyboard: outlined, on a darker background.
     Active,
-    /// Another pane: dimmer, with a darker background.
+    /// Another pane: dimmer text on the window's own, lighter background.
     Inactive,
 }
 
 /// Outline of the active pane when there are several.
 const FOCUS_BORDER: Rgb = (0x89, 0xb4, 0xfa);
-/// How far the soft band inside the outline moves from the background toward
+/// How far the soft band inside the outline moves from the pane's background toward
 /// the outline's color.
 const FOCUS_GLOW: f32 = 0.3;
-/// How far an inactive pane's background moves toward black.
-const INACTIVE_DARKEN: f32 = 0.6;
+/// How far the active pane's background moves toward black.
+const ACTIVE_DARKEN: f32 = 0.6;
 /// How far an inactive pane's text moves toward its background.
 const INACTIVE_FADE: f32 = 0.55;
 
@@ -150,6 +150,25 @@ pub struct Run {
     pub rows: usize,
     /// Size of the text relative to the rest, centered in the run's rows.
     pub scale: f32,
+}
+
+/// A thin solid line along a column or a row of cells, such as the divider
+/// between two panes. It is a rectangle, not text, so it has no gaps between
+/// rows whatever the font's line spacing is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rule {
+    pub col: usize,
+    pub row: usize,
+    /// Extent in cells: one column wide when `vertical`, one row high otherwise.
+    pub cols: usize,
+    pub rows: usize,
+    pub vertical: bool,
+    pub color: Rgb,
+}
+
+/// How thick a [`Rule`] is for cells `cell_width` wide, in pixels.
+fn rule_thickness(cell_width: f32) -> f32 {
+    (cell_width / 6.0).round().max(1.0)
 }
 
 /// Width of the margin on each side of the cells, in cell widths.
@@ -316,7 +335,7 @@ impl Renderer {
     ///
     /// Returns `true` when the surface had to be recreated and the caller
     /// should request another redraw, because nothing was painted.
-    pub fn render(&mut self, panes: &[PaneView<'_>], runs: &[Run]) -> bool {
+    pub fn render(&mut self, panes: &[PaneView<'_>], runs: &[Run], rules: &[Rule]) -> bool {
         let status = self.surface.get_current_texture();
         let action = recovery(&status);
         let frame = match status {
@@ -372,16 +391,12 @@ impl Renderer {
             let dim = view.focus == Focus::Inactive;
             match view.focus {
                 Focus::Only => {}
-                Focus::Inactive => boxes.push((
-                    pane_left,
-                    pane_top,
-                    pane_width,
-                    pane_height,
-                    mix(self.theme.background, (0, 0, 0), INACTIVE_DARKEN),
-                )),
+                Focus::Inactive => {}
                 Focus::Active => {
+                    let ground = mix(self.theme.background, (0, 0, 0), ACTIVE_DARKEN);
+                    boxes.push((pane_left, pane_top, pane_width, pane_height, ground));
                     let t = (cell_width / 2.0).max(3.0);
-                    let glow = mix(self.theme.background, FOCUS_BORDER, FOCUS_GLOW);
+                    let glow = mix(ground, FOCUS_BORDER, FOCUS_GLOW);
                     // A solid outline with a softer band just inside it.
                     for (inset, color) in [(0.0, FOCUS_BORDER), (t, glow)] {
                         let (w, h) = (pane_width - 2.0 * inset, pane_height - 2.0 * inset);
@@ -546,6 +561,23 @@ impl Renderer {
             .iter()
             .copied()
             .chain(run_boxes)
+            .chain(rules.iter().map(|rule| {
+                let thick = rule_thickness(cell_width);
+                let (left, top) = (
+                    pad + rule.col as f32 * cell_width,
+                    rule.row as f32 * line_height,
+                );
+                let (width, height) = (
+                    rule.cols as f32 * cell_width,
+                    rule.rows as f32 * line_height,
+                );
+                // Centered in its cell(s), across the line's direction.
+                if rule.vertical {
+                    (left + (width - thick) / 2.0, top, thick, height, rule.color)
+                } else {
+                    (left, top + (height - thick) / 2.0, width, thick, rule.color)
+                }
+            }))
             .map(|(left, top, width, height, (r, g, b))| QuadRect {
                 left,
                 top,
@@ -614,8 +646,7 @@ impl Renderer {
             CellColor::Rgb(r, g, b) => (r, g, b),
         };
         let (r, g, b) = if dim {
-            let ground = mix(self.theme.background, (0, 0, 0), INACTIVE_DARKEN);
-            mix(rgb, ground, INACTIVE_FADE)
+            mix(rgb, self.theme.background, INACTIVE_FADE)
         } else {
             rgb
         };
@@ -734,6 +765,15 @@ fn should_retry(failed_frames: u8) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::rule_thickness;
+
+    #[test]
+    fn a_rule_is_at_least_one_pixel_and_grows_with_the_cell() {
+        assert_eq!(rule_thickness(4.0), 1.0);
+        assert_eq!(rule_thickness(12.0), 2.0);
+        assert_eq!(rule_thickness(24.0), 4.0);
+    }
+
     use super::srgb_to_linear;
 
     #[test]
@@ -836,9 +876,9 @@ mod recovery_tests {
     }
 
     #[test]
-    fn an_inactive_background_is_darker_than_the_window_in_every_channel() {
+    fn an_active_background_is_darker_than_the_window_in_every_channel() {
         let bg = (0x1e, 0x1e, 0x2e);
-        let dark = mix(bg, (0, 0, 0), INACTIVE_DARKEN);
+        let dark = mix(bg, (0, 0, 0), ACTIVE_DARKEN);
         assert!(dark.0 < bg.0 && dark.1 < bg.1 && dark.2 < bg.2);
     }
 }

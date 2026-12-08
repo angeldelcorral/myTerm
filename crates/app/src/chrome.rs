@@ -1,11 +1,11 @@
-//! The tab bar and the pane dividers, as text runs for the renderer.
+//! The tab bar as text runs and the pane dividers as lines, for the renderer.
 //!
 //! Pure functions from layout data to [`Run`]s, so what is drawn can be
 //! checked without a window.
 
 use myterm_core::layout::{Axis, Divider, Rect};
 
-use crate::renderer::Run;
+use crate::renderer::{Rule, Run};
 
 const ACCENT: (u8, u8, u8) = (0x89, 0xb4, 0xfa);
 const DIM: (u8, u8, u8) = (0x6c, 0x70, 0x86);
@@ -167,43 +167,26 @@ fn touches(divider: &Divider, focused: Rect) -> bool {
 }
 
 /// The lines between panes. Those touching the focused pane are accented.
-pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
-    let mut runs = Vec::new();
-    for divider in dividers {
-        let color = if touches(divider, focused) {
-            ACCENT
-        } else {
-            DIM
-        };
-        let rect = divider.rect;
-        match divider.axis {
-            Axis::SideBySide => {
-                for row in rect.row..rect.row.saturating_add(rect.rows) {
-                    runs.push(Run {
-                        col: usize::from(rect.col),
-                        row: usize::from(row),
-                        text: "\u{2502}".to_string(),
-                        color,
-                        bold: false,
-                        fill: None,
-                        rows: 1,
-                        scale: 1.0,
-                    });
-                }
-            }
-            Axis::Stacked => runs.push(Run {
+pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Rule> {
+    dividers
+        .iter()
+        .map(|divider| {
+            let rect = divider.rect;
+            let vertical = divider.axis == Axis::SideBySide;
+            Rule {
                 col: usize::from(rect.col),
                 row: usize::from(rect.row),
-                text: "\u{2500}".repeat(usize::from(rect.cols)),
-                color,
-                bold: false,
-                fill: None,
-                rows: 1,
-                scale: 1.0,
-            }),
-        }
-    }
-    runs
+                cols: if vertical { 1 } else { usize::from(rect.cols) },
+                rows: if vertical { usize::from(rect.rows) } else { 1 },
+                vertical,
+                color: if touches(divider, focused) {
+                    ACCENT
+                } else {
+                    DIM
+                },
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -302,14 +285,6 @@ mod tests {
         let runs = bar(120, &labels(&["zsh", "bash", "fish"]), 1);
         let fills: Vec<Option<(u8, u8, u8)>> = runs.iter().map(|r| r.fill).collect();
         assert_eq!(fills, vec![None, Some(TAB_FILL), None, None]);
-        let divider_runs = dividers(
-            &[Divider {
-                axis: Axis::SideBySide,
-                rect: r(40, 1, 1, 10),
-            }],
-            r(0, 1, 40, 10),
-        );
-        assert!(divider_runs.iter().all(|r| r.fill.is_none()));
     }
 
     #[test]
@@ -348,36 +323,29 @@ mod tests {
     }
 
     #[test]
-    fn a_side_by_side_divider_is_a_vertical_line_one_run_per_row() {
+    fn a_side_by_side_divider_is_one_vertical_rule_over_all_its_rows() {
         let d = Divider {
             axis: Axis::SideBySide,
             rect: r(40, 1, 1, 3),
         };
-        let runs = dividers(&[d], r(60, 1, 20, 3));
-        let at: Vec<(usize, usize, &str)> = runs
-            .iter()
-            .map(|x| (x.col, x.row, x.text.as_str()))
-            .collect();
-        assert_eq!(
-            at,
-            vec![
-                (40, 1, "\u{2502}"),
-                (40, 2, "\u{2502}"),
-                (40, 3, "\u{2502}")
-            ]
-        );
+        let rules = dividers(&[d], r(60, 1, 20, 3));
+        assert_eq!(rules.len(), 1);
+        let rule = rules[0];
+        assert!(rule.vertical);
+        assert_eq!((rule.col, rule.row, rule.cols, rule.rows), (40, 1, 1, 3));
     }
 
     #[test]
-    fn a_stacked_divider_is_one_horizontal_run() {
+    fn a_stacked_divider_is_one_horizontal_rule_over_all_its_columns() {
         let d = Divider {
             axis: Axis::Stacked,
             rect: r(0, 13, 6, 1),
         };
-        let runs = dividers(&[d], r(0, 14, 6, 5));
-        assert_eq!(runs.len(), 1);
-        assert_eq!((runs[0].col, runs[0].row), (0, 13));
-        assert_eq!(runs[0].text, "\u{2500}".repeat(6));
+        let rules = dividers(&[d], r(0, 14, 6, 5));
+        assert_eq!(rules.len(), 1);
+        let rule = rules[0];
+        assert!(!rule.vertical);
+        assert_eq!((rule.col, rule.row, rule.cols, rule.rows), (0, 13, 6, 1));
     }
 
     #[test]

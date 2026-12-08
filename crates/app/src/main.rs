@@ -934,6 +934,7 @@ impl App {
                     focus: Focus::Only,
                 }],
                 &[],
+                &[],
             )
         } else {
             if self.tabs.is_empty() {
@@ -965,6 +966,7 @@ impl App {
                 })
                 .collect();
 
+            let mut rules = Vec::new();
             let mut runs = Vec::new();
             runs.extend(chrome::tab_bar(
                 usize::from(cols),
@@ -975,9 +977,9 @@ impl App {
                 .and_then(|pane| rects.iter().find(|(id, _)| *id == pane))
                 .map(|(_, rect)| *rect);
             if let Some(rect) = focused_rect {
-                runs.extend(chrome::dividers(&layout.dividers(area), rect));
+                rules.extend(chrome::dividers(&layout.dividers(area), rect));
             }
-            renderer.render(&views, &runs)
+            renderer.render(&views, &runs, &rules)
         };
         // The surface was recreated and nothing was painted: draw again.
         if retry {

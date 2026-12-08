@@ -14,15 +14,22 @@ const TAB_FILL: (u8, u8, u8) = (0x31, 0x32, 0x44);
 /// The span index of the settings button, which is not a tab.
 pub const SETTINGS_BUTTON: usize = usize::MAX;
 /// The settings button at the left end of the bar: a cog.
-const GEAR: &str = "  \u{2699}  ";
+const GEAR: &str = "\u{2699}";
+/// Columns the cog's button takes: the glyph, drawn [`GEAR_SCALE`] times its
+/// normal size, with some air on both sides.
+const GEAR_COLS: usize = 6;
+/// Blank columns before the cog glyph.
+const GEAR_LEFT: usize = 2;
+/// How many times larger than the text the cog is drawn. A cog's ink is about
+/// 0.8 of its font size, so twice fits the two rows of the bar with room.
+const GEAR_SCALE: f32 = 2.0;
 /// The button after the last tab that opens a new one.
 const NEW_TAB: &str = "  +  ";
 /// Blank columns on each side of a tab's text.
 const PAD: &str = "    ";
-/// Shortest label field, in characters, so short names still make wide tabs.
-const MIN_LABEL: usize = 12;
-/// Longest tab label, in characters.
-pub const MAX_LABEL: usize = 28;
+/// Width of every tab's label field, in characters. Tabs are all this wide,
+/// whatever they show.
+pub const MAX_LABEL: usize = 20;
 
 /// Height of the tab bar, in rows. The label sits in the middle of it.
 pub const BAR_ROWS: u16 = 2;
@@ -35,14 +42,14 @@ fn tab_text(index: usize, label: &str) -> String {
     } else {
         label.to_string()
     };
-    format!("{PAD}{} {name:<MIN_LABEL$}{PAD}", index + 1, name = name)
+    format!("{PAD}{} {name:<MAX_LABEL$}{PAD}", index + 1, name = name)
 }
 
 /// Where each visible tab sits in a bar `cols` wide: its index, first column
 /// and width. The active tab is always visible; tabs scroll out of view on the
 /// left when they do not fit.
 pub fn tab_spans(cols: usize, labels: &[String], active: usize) -> Vec<(usize, usize, usize)> {
-    let gear = GEAR.chars().count();
+    let gear = GEAR_COLS;
     if cols < gear {
         return Vec::new();
     }
@@ -101,13 +108,14 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
             let is_active = index == active;
             if index == SETTINGS_BUTTON {
                 return Run {
-                    col,
+                    col: col + GEAR_LEFT,
                     row: 0,
                     text: GEAR.to_string(),
                     color: DIM,
                     bold: false,
                     fill: None,
                     rows: usize::from(BAR_ROWS),
+                    scale: GEAR_SCALE,
                 };
             }
             if index >= labels.len() {
@@ -119,6 +127,7 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
                     bold: true,
                     fill: None,
                     rows: usize::from(BAR_ROWS),
+                    scale: 1.0,
                 };
             }
             Run {
@@ -132,6 +141,7 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
                 bold: is_active,
                 fill: is_active.then_some(TAB_FILL),
                 rows: usize::from(BAR_ROWS),
+                scale: 1.0,
             }
         })
         .collect()
@@ -177,6 +187,7 @@ pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
                         bold: false,
                         fill: None,
                         rows: 1,
+                        scale: 1.0,
                     });
                 }
             }
@@ -188,6 +199,7 @@ pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Run> {
                 bold: false,
                 fill: None,
                 rows: 1,
+                scale: 1.0,
             }),
         }
     }
@@ -226,7 +238,7 @@ mod tests {
     fn the_settings_button_is_the_first_thing_in_the_bar_and_the_tabs_follow_it() {
         let names = labels(&["zsh", "bash"]);
         let all = tab_spans(80, &names, 0);
-        let gear = GEAR.chars().count();
+        let gear = GEAR_COLS;
         assert_eq!(all[0], (SETTINGS_BUTTON, 0, gear));
         assert_eq!(all[1].1, gear, "the first tab starts after the button");
         assert_eq!(tab_at(&all, 0), Some(SETTINGS_BUTTON));
@@ -234,8 +246,12 @@ mod tests {
         assert_eq!(tab_at(&all, gear), Some(0));
         let runs = tab_bar(80, &names, 0);
         assert_eq!(runs[0].text.trim(), "\u{2699}");
-        assert_eq!(runs[0].col, 0);
+        assert_eq!(runs[0].col, GEAR_LEFT);
         assert_eq!(runs[0].fill, None);
+        assert!(
+            runs[0].scale >= 2.0,
+            "the cog is drawn larger than the text"
+        );
         assert_eq!(runs[0].rows, usize::from(BAR_ROWS));
     }
 
@@ -247,30 +263,43 @@ mod tests {
 
     #[test]
     fn each_tab_is_numbered_from_one_and_the_active_one_is_marked() {
-        let runs = bar(80, &labels(&["zsh", "bash", "fish"]), 1);
-        let texts: Vec<&str> = runs.iter().map(|x| x.text.as_str()).collect();
+        let runs = bar(120, &labels(&["zsh", "bash", "fish"]), 1);
+        let texts: Vec<String> = runs.iter().map(|x| x.text.clone()).collect();
         assert_eq!(
             texts,
             vec![
-                "    1 zsh             ",
-                "    2 bash            ",
-                "    3 fish            ",
-                "  +  "
+                format!("    1 {:<20}    ", "zsh"),
+                format!("    2 {:<20}    ", "bash"),
+                format!("    3 {:<20}    ", "fish"),
+                "  +  ".to_string()
             ]
         );
         assert!(runs.iter().all(|x| x.row == 0));
     }
 
     #[test]
+    fn every_tab_is_as_wide_as_the_others_whatever_it_shows() {
+        let names = labels(&["a", "a-much-longer-name-than-fits", "/x/y"]);
+        let spans = spans(200, &names, 0);
+        let tabs: Vec<usize> = spans
+            .iter()
+            .filter(|(i, _, _)| *i < names.len())
+            .map(|(_, _, w)| *w)
+            .collect();
+        assert_eq!(tabs.len(), 3);
+        assert!(tabs.iter().all(|w| *w == tabs[0]), "{tabs:?}");
+    }
+
+    #[test]
     fn tabs_sit_side_by_side_from_the_left_edge() {
         let runs = bar(80, &labels(&["zsh", "bash"]), 0);
-        assert_eq!(runs[0].col, GEAR.chars().count(), "right after the button");
+        assert_eq!(runs[0].col, GEAR_COLS, "right after the button");
         assert_eq!(runs[1].col, runs[0].col + width(&runs[0]));
     }
 
     #[test]
     fn only_the_active_tab_has_a_background_fill() {
-        let runs = bar(80, &labels(&["zsh", "bash", "fish"]), 1);
+        let runs = bar(120, &labels(&["zsh", "bash", "fish"]), 1);
         let fills: Vec<Option<(u8, u8, u8)>> = runs.iter().map(|r| r.fill).collect();
         assert_eq!(fills, vec![None, Some(TAB_FILL), None, None]);
         let divider_runs = dividers(
@@ -299,7 +328,7 @@ mod tests {
         );
         assert_eq!(
             runs[0].text,
-            format!("    1 {}\u{2026}    ", "/home/user/projects/a-very-")
+            format!("    1 {}\u{2026}    ", "/home/user/projects")
         );
     }
 
@@ -430,7 +459,7 @@ mod tests {
     fn the_plus_button_is_left_out_when_it_does_not_fit() {
         let labels = vec!["zsh".to_string()];
         let tab_width = spans(80, &labels, 0)[0].2;
-        let gear = GEAR.chars().count();
+        let gear = GEAR_COLS;
         let with_gap = tab_spans(gear + tab_width + 2, &labels, 0);
         assert_eq!(with_gap.len(), 2, "the gear and the tab, no button");
     }

@@ -84,6 +84,77 @@ struct Row {
     kind: Kind,
 }
 
+/// A page of the settings window's sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Terminal,
+    ShellThemes,
+    Updates,
+    About,
+}
+
+impl Page {
+    /// Every page, in sidebar order.
+    pub const ALL: [Page; 4] = [
+        Page::Terminal,
+        Page::ShellThemes,
+        Page::Updates,
+        Page::About,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::Terminal => "Terminal",
+            Page::ShellThemes => "Shell themes",
+            Page::Updates => "Updates",
+            Page::About => "About",
+        }
+    }
+}
+
+/// How a setting is drawn and used in the window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Control {
+    Toggle(bool),
+    /// One of several values; `count` below 2 means there is nothing to pick.
+    Choice {
+        label: String,
+        count: usize,
+    },
+    /// Free text; `editing` while the user is typing into it.
+    Text {
+        text: String,
+        editing: bool,
+    },
+    Size(f32),
+    Button,
+}
+
+/// One setting as the window shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowView {
+    /// Position among all rows, the handle for `select`, `activate_row` and
+    /// `adjust_row`.
+    pub index: usize,
+    pub label: &'static str,
+    pub control: Control,
+    pub selected: bool,
+}
+
+impl Field {
+    fn page(self) -> Page {
+        match self {
+            Field::Shell
+            | Field::FontFamily
+            | Field::FontSize
+            | Field::FontStyle
+            | Field::DefaultTerminal => Page::Terminal,
+            Field::ZshTheme | Field::BashTheme | Field::PoshTheme => Page::ShellThemes,
+            Field::BackgroundCheck | Field::CheckNow => Page::Updates,
+        }
+    }
+}
+
 /// A line of the screen below the header.
 enum Line {
     Heading(&'static str),
@@ -236,6 +307,92 @@ impl SettingsScreen {
     /// Show `text` under the list, such as the result of the last save.
     pub fn set_notice(&mut self, text: &str) {
         self.notice = text.to_string();
+    }
+
+    /// The settings on `page`, in display order.
+    pub fn rows_on(&self, page: Page) -> Vec<RowView> {
+        let order = |field: Field| match field {
+            Field::Shell => 0,
+            Field::FontFamily => 1,
+            Field::FontSize => 2,
+            Field::FontStyle => 3,
+            Field::DefaultTerminal => 4,
+            Field::ZshTheme => 5,
+            Field::BashTheme => 6,
+            Field::PoshTheme => 7,
+            Field::BackgroundCheck => 8,
+            Field::CheckNow => 9,
+        };
+        let mut rows: Vec<RowView> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.field.page() == page)
+            .map(|(index, row)| RowView {
+                index,
+                label: row.label,
+                control: self.control_of(index),
+                selected: index == self.selected,
+            })
+            .collect();
+        rows.sort_by_key(|view| order(self.rows[view.index].field));
+        rows
+    }
+
+    fn control_of(&self, index: usize) -> Control {
+        match &self.rows[index].kind {
+            Kind::Toggle(on) => Control::Toggle(*on),
+            Kind::Choice { options, at } => Control::Choice {
+                label: options[*at].0.clone(),
+                count: options.len(),
+            },
+            Kind::Text(text) => Control::Text {
+                text: match (&self.editing, index == self.selected) {
+                    (Some(buffer), true) => buffer.clone(),
+                    _ => text.clone(),
+                },
+                editing: self.editing.is_some() && index == self.selected,
+            },
+            Kind::Size(size) => Control::Size(*size),
+            Kind::Button => Control::Button,
+        }
+    }
+
+    /// Make row `index` the selected one (ignored while typing into a row).
+    pub fn select(&mut self, index: usize) {
+        if self.editing.is_none() && index < self.rows.len() {
+            self.selected = index;
+        }
+    }
+
+    /// Use row `index` as a click on it does: toggle, cycle a choice forward,
+    /// start editing text or press the button.
+    pub fn activate_row(&mut self, index: usize) -> SettingsAction {
+        if self.editing.is_some() || index >= self.rows.len() {
+            return SettingsAction::None;
+        }
+        self.selected = index;
+        self.activate()
+    }
+
+    /// Move row `index` one step (`-1` or `1`): previous or next choice, a
+    /// point smaller or larger, or a toggle flip.
+    pub fn adjust_row(&mut self, index: usize, direction: i32) -> SettingsAction {
+        if self.editing.is_some() || index >= self.rows.len() {
+            return SettingsAction::None;
+        }
+        self.selected = index;
+        self.step(direction)
+    }
+
+    /// The version line and the settings file path, for the About page.
+    pub fn about(&self) -> (String, String) {
+        (format!("myTerm {}", self.version), self.config_path.clone())
+    }
+
+    /// The line shown after the last save.
+    pub fn notice(&self) -> &str {
+        &self.notice
     }
 
     /// The screen's lines below the header, in order.
@@ -706,6 +863,63 @@ mod tests {
         config.shell_integration.zsh_theme = Some("my-own".into());
         let s = SettingsScreen::new(&config, &[], &Themes::default(), "0.5.0", "c.toml");
         assert!(text(&s.render(90, 30)).contains("my-own"));
+    }
+
+    #[test]
+    fn every_row_belongs_to_exactly_one_page_in_display_order() {
+        let screen = screen().with_default_terminal(false);
+        let labels = |page| {
+            screen
+                .rows_on(page)
+                .iter()
+                .map(|r| r.label)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(Page::Terminal),
+            [
+                "Shell",
+                "Font",
+                "Font size",
+                "Bold text",
+                "Default terminal"
+            ]
+        );
+        assert_eq!(
+            labels(Page::ShellThemes),
+            ["oh-my-zsh theme", "oh-my-bash theme", "oh-my-posh theme"]
+        );
+        assert_eq!(
+            labels(Page::Updates),
+            ["Check at startup", "Check for updates now"]
+        );
+        assert!(labels(Page::About).is_empty());
+        let total: usize = Page::ALL.iter().map(|p| screen.rows_on(*p).len()).sum();
+        assert_eq!(total, 10);
+    }
+
+    #[test]
+    fn adjusting_and_activating_a_row_by_index_saves_like_the_keys_do() {
+        let mut screen = screen();
+        let bold = screen.rows_on(Page::Terminal)[3].index;
+        assert_eq!(
+            screen.activate_row(bold),
+            SettingsAction::Save(Change::FontBold(true))
+        );
+        let size = screen.rows_on(Page::Terminal)[2].index;
+        assert_eq!(
+            screen.adjust_row(size, -1),
+            SettingsAction::Save(Change::FontSize(13.0))
+        );
+        assert!(screen.rows_on(Page::Terminal)[2].selected);
+        let font = screen.rows_on(Page::Terminal)[1].index;
+        assert_eq!(screen.activate_row(font), SettingsAction::None);
+        assert!(screen.is_editing(), "a text row starts editing");
+        assert_eq!(
+            screen.activate_row(bold),
+            SettingsAction::None,
+            "ignored while typing"
+        );
     }
 
     #[test]

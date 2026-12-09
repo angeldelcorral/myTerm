@@ -162,9 +162,13 @@ offered only when the desktop entry is installed.
 Press `Ctrl+,` (`Cmd+,` on macOS), or click the cog at the left end of the tab
 bar, to open the settings window, so you never have to edit a file. It is a
 window of its own beside the terminal, with a sidebar of pages: **Terminal**
-(shell, font, font size, bold text, default terminal), **Colors** (a preview
+(shell, font, font size, bold text, scrollback, default terminal), **Colors** (a preview
 of terminal output, a preset and the text, background, cursor and selection
-colors, applied to the terminal as you change them), **Shell themes** (the
+colors, applied to the terminal as you change them), **Window** (title, which
+changes at once, and the size the window opens with), **Keys** (every shortcut:
+click one and press the new keys; `Backspace` removes it, `Esc` cancels, a chord
+another command uses is refused, and **Reset all** restores the defaults),
+**Shell themes** (the
 oh-my-zsh, oh-my-bash and oh-my-posh themes found on this machine), **Updates**
 (look for updates at startup, check now) and **About** (version and the config
 file's location). Click a setting, or use `Up`/`Down` to pick one, `Left`/`Right`

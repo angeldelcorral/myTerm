@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Scrollback** (Terminal page) and a **Window** page: title, and the width and
+  height the window opens with.
+- A **Keys** page: click a shortcut and press the new keys. A chord another
+  command already uses is refused, `Backspace` removes a shortcut, and
+  **Reset all** restores the defaults. Changes work at once and are saved to
+  `[keys]`.
+- Settings pages that are longer than the window scroll with the wheel, and the
+  keyboard keeps the selected row in view.
 - A **Colors** page in the settings window: a live preview of terminal output,
   seven presets (Default, Dracula, Nord, Tokyo Night, Gruvbox Dark, Solarized
   Dark, Light) and the text, background, cursor and selection colors, typed as

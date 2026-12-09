@@ -22,6 +22,10 @@ Branch: feat/settings-window. Delivery: ask-on-risk (user publishes explicitly).
 - [x] T5 (S6) slice 2: Colors page: `palette.rs` (keys, presets, hex check), color rows + presets in `SettingsScreen`, color control + live preview in the window, live theme apply. inline.
 - [x] T6 (S7) core: removed the old in-terminal settings drawing. inline.
 
+- [x] T7 (S6) slice 3a: Scrollback (Terminal page) and Window page (title live, initial size next start). inline.
+- [x] T8 (S6) slice 3b: scrolling content area in the window (wheel, keyboard, clipped). inline.
+- [x] T9 (S6) slice 3c: Keys page: list, capture a chord, conflicts refused, unbind, reset all (needs `Config::remove_value`). inline.
+
 ## Log
 
 - Not yet seen in a real window: unit tests cover core page model and the layout/hit testing only. Needs a manual look (`cargo run`, `Ctrl+,`).
@@ -31,4 +35,5 @@ Branch: feat/settings-window. Delivery: ask-on-risk (user publishes explicitly).
 - L3 (2026-12-08): "la ventana del sistema aparte"
 - L4 (2026-12-08): "sí, empieza con el primer slice"
 - L5 (2026-12-08): "sigue con la página de colores"
+- L6 (2026-12-08): "sigue con scrollback, window y keys"
 - Route: all inline (one understood change per task, no parallel units).

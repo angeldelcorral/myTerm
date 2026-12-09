@@ -25,7 +25,7 @@ use myterm_core::settings::{Change, SettingsAction, SettingsScreen, Themes};
 use myterm_core::tabs::{Closed, Tabs};
 use myterm_core::update::{UpdateAction, UpdatePrompt, UpdateScreen};
 use myterm_core::{command_line, Config, Grid, SetupAction, SetupMenu, ShellPicker};
-use renderer::{grid_size, Focus, PaneView, Renderer, Theme};
+use renderer::{grid_size, Focus, PaneView, Renderer, ScrollBar, Theme};
 use settings_window::{Outcome, SettingsWindow};
 use shortcuts::Action;
 use terminal::{Terminal, UserEvent};
@@ -42,7 +42,7 @@ const RESIZE_ROWS: u16 = 1;
 
 /// What one pane looks like this frame: where it is, its screen, its cursor and
 /// whether it has the keyboard.
-type Snapshot = (Rect, Grid, Option<(usize, usize)>, bool);
+type Snapshot = (Rect, Grid, Option<(usize, usize)>, bool, Option<ScrollBar>);
 
 /// Longest folder shown in a tab that is not the active one.
 const SHORT_LABEL: usize = chrome::MAX_LABEL;
@@ -88,6 +88,8 @@ struct App {
     /// When to redraw once more after the last output, so a label that looks
     /// at the process table catches up.
     settle: Option<std::time::Instant>,
+    /// When the scroll bars hide again: a redraw is due then.
+    bar_until: Option<std::time::Instant>,
     /// Where the installer put this copy; `None` when it did not.
     update_prefix: Option<std::path::PathBuf>,
     /// The installer running after us. Its standard input is a pipe we hold
@@ -148,6 +150,7 @@ impl App {
             )),
             scrolling: std::cell::Cell::new(false),
             settle: None,
+            bar_until: None,
             update_prefix: updater::install_prefix(),
             handoff: None,
             next_session_id: 0,
@@ -1112,6 +1115,7 @@ impl App {
                     col: 0,
                     row: 0,
                     focus: Focus::Only,
+                    scroll: None,
                 }],
                 &[],
                 &[],
@@ -1126,8 +1130,8 @@ impl App {
             let snapshots: Vec<Snapshot> = rects
                 .iter()
                 .filter_map(|(pane, rect)| {
-                    let (grid, cursor) = self.sessions.get(pane)?.snapshot();
-                    Some((*rect, grid, cursor, Some(*pane) == focused))
+                    let (grid, cursor, bar) = self.sessions.get(pane)?.snapshot();
+                    Some((*rect, grid, cursor, Some(*pane) == focused, bar))
                 })
                 .collect();
             let several = snapshots.len() > 1;
@@ -1136,7 +1140,7 @@ impl App {
             let broadcasting = self.broadcast == Some((self.tabs.active_index(), self.tabs.len()));
             let views: Vec<PaneView<'_>> = snapshots
                 .iter()
-                .map(|(rect, grid, cursor, is_focused)| PaneView {
+                .map(|(rect, grid, cursor, is_focused, bar)| PaneView {
                     grid,
                     cursor: (*is_focused || broadcasting)
                         .then_some(*cursor)
@@ -1150,6 +1154,7 @@ impl App {
                         (true, false) if broadcasting => Focus::Active,
                         (true, false) => Focus::Inactive,
                     },
+                    scroll: *bar,
                 })
                 .collect();
 
@@ -1332,6 +1337,10 @@ impl ApplicationHandler<UserEvent> for App {
         if self.settle.is_some_and(|at| at <= now) {
             self.settle = None;
         }
+        if self.bar_until.is_some_and(|at| at <= now) {
+            self.bar_until = None;
+            self.request_redraw();
+        }
         let step = self
             .scrolling
             .get()
@@ -1341,7 +1350,10 @@ impl ApplicationHandler<UserEvent> for App {
             .cursor
             .blink
             .then(|| now + blink::until_next_change(self.cursor_activity.elapsed()));
-        let next = [step, self.settle, blink].into_iter().flatten().min();
+        let next = [step, self.settle, blink, self.bar_until]
+            .into_iter()
+            .flatten()
+            .min();
         event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,

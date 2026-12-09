@@ -334,6 +334,7 @@ impl App {
             }
         } else {
             terminal.scroll_lines(lines);
+            self.bar_until = Some(std::time::Instant::now() + crate::terminal::BAR_SHOWN);
             self.request_redraw();
         }
     }

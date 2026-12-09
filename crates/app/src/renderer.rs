@@ -171,6 +171,33 @@ pub struct PaneView<'a> {
     pub col: usize,
     pub row: usize,
     pub focus: Focus,
+    /// History position, or `None` while there is nothing to scroll.
+    pub scroll: Option<ScrollBar>,
+}
+
+/// Where a pane's view sits in its history, for the scroll bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollBar {
+    /// Lines of history above the live screen.
+    pub history: usize,
+    /// Lines scrolled back; 0 is the live screen.
+    pub offset: usize,
+}
+
+/// Thickness of the scroll bar and its smallest length, in pixels.
+const BAR_WIDTH: f32 = 4.0;
+const BAR_MIN: f32 = 16.0;
+
+/// The thumb as `(distance from the track's top, length)` for a track
+/// `track` pixels high showing `rows` of `rows + history` lines.
+pub fn thumb(bar: ScrollBar, rows: usize, track: f32) -> Option<(f32, f32)> {
+    if bar.history == 0 || rows == 0 || track <= 0.0 {
+        return None;
+    }
+    let total = (rows + bar.history) as f32;
+    let length = (track * rows as f32 / total).max(BAR_MIN).min(track);
+    let from_top = (bar.history - bar.offset.min(bar.history)) as f32 / bar.history as f32;
+    Some(((track - length) * from_top, length))
 }
 
 /// How a pane stands out from the others in its tab.
@@ -717,6 +744,15 @@ impl Renderer {
                 }
             }
 
+            if let Some((offset, length)) = view
+                .scroll
+                .and_then(|bar| thumb(bar, grid.rows(), pane_height))
+            {
+                let x = pane_left + pane_width - BAR_WIDTH;
+                let color = mix(ground, self.theme.foreground, 0.35);
+                boxes.push((x, pane_top + offset, BAR_WIDTH, length, color));
+            }
+
             // The cursor, in the shape asked for.
             if let Some((cursor_row, cursor_col)) = view.cursor {
                 let (cursor_left, cursor_top) = (
@@ -1042,6 +1078,54 @@ pub(crate) fn should_retry(failed_frames: u8) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{thumb, ScrollBar, BAR_MIN};
+    #[test]
+    fn thumb_is_absent_without_history() {
+        let bar = ScrollBar {
+            history: 0,
+            offset: 0,
+        };
+        assert_eq!(thumb(bar, 24, 480.0), None);
+    }
+
+    #[test]
+    fn thumb_rests_at_the_bottom_on_the_live_screen_and_the_top_at_the_oldest() {
+        let live = thumb(
+            ScrollBar {
+                history: 24,
+                offset: 0,
+            },
+            24,
+            480.0,
+        )
+        .unwrap();
+        assert_eq!(live, (240.0, 240.0));
+        let oldest = thumb(
+            ScrollBar {
+                history: 24,
+                offset: 24,
+            },
+            24,
+            480.0,
+        )
+        .unwrap();
+        assert_eq!(oldest, (0.0, 240.0));
+    }
+
+    #[test]
+    fn thumb_never_shrinks_below_the_minimum() {
+        let (_, length) = thumb(
+            ScrollBar {
+                history: 100_000,
+                offset: 0,
+            },
+            24,
+            480.0,
+        )
+        .unwrap();
+        assert_eq!(length, BAR_MIN);
+    }
+
     use super::{rule_thickness, to_gpu_color, xterm_256, CellAttrs, CellColor, Theme};
 
     #[test]

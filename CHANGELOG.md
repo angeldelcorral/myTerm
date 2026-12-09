@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Settings open in a window of their own, with a sidebar of pages (Terminal,
+  Shell themes, Updates, About) and clickable controls, instead of an
+  in-terminal screen driven with Enter.
+
 ## [0.9.0] - 2026-12-08
 
 ### Changed

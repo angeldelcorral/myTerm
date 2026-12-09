@@ -160,15 +160,16 @@ offered only when the desktop entry is installed.
 ## Configuration
 
 Press `Ctrl+,` (`Cmd+,` on macOS), or click the cog at the left end of the tab
-bar, to open the settings screen, so you never have
-to edit a file: font, font size, bold text, shell, the oh-my-zsh, oh-my-bash and
-oh-my-posh themes (listed from what is installed), whether to look for updates
-at startup, a button to check for updates now, and an About section with the
-version and the config file's location. Use `Up`/`Down` to pick a setting,
-`Left`/`Right` to change it, `Enter` to type a font name or press a button, or
-click a row. Every change is saved at once to the file below, keeping its
-comments. The shell and the themes apply to new tabs; the font applies after a
-restart.
+bar, to open the settings window, so you never have to edit a file. It is a
+window of its own beside the terminal, with a sidebar of pages: **Terminal**
+(shell, font, font size, bold text, default terminal), **Shell themes** (the
+oh-my-zsh, oh-my-bash and oh-my-posh themes found on this machine), **Updates**
+(look for updates at startup, check now) and **About** (version and the config
+file's location). Click a setting, or use `Up`/`Down` to pick one, `Left`/`Right`
+to change it, `Enter` to toggle it, type a font name or press a button,
+`Tab`/`PageUp`/`PageDown` to change page and `Esc` to close. Every change is
+saved at once to the file below, keeping its comments. The shell and the themes
+apply to new tabs; the font applies after a restart.
 
 myTerm reads `$XDG_CONFIG_HOME/myterm/config.toml`, falling back to
 `~/.config/myterm/config.toml`. A fully commented example lives in

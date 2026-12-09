@@ -1,0 +1,31 @@
+# settings-window
+
+Objective: 1.0.0 settings interface in its own graphical OS window (iTerm2-style), replacing the in-terminal overlay. Slice 1: second window, sidebar of pages, existing settings moved inside.
+Branch: feat/settings-window. Delivery: ask-on-risk (user publishes explicitly). Runner: `cargo test --workspace`.
+
+## Specs
+
+- S1: "la version 1.0.0 va a contener una interfaz de configuracion como la de itemr2"
+- S2: "un solo perfil por ahora"
+- S3: "me gustaria una interfaz grafica, no como esta atualmente que es dentro de la terminal seleccionar con enter cambiar los estados, la prefiero mas dinamica y esteticamene visible"
+- S4: "podria ser una ventana flotante, no una terminal, algo mucho mas vistoso agradable"
+- S5: "la ventana del sistema aparte" (a second OS window, not a panel inside the terminal window)
+- S6 (assumption): slice 1 = window + sidebar of pages (General, Appearance, Shell, Updates) + the existing rows editable inside it by mouse and keyboard; every change saved at once like today (`apply_change`).
+- S7 (assumption): the existing shortcut (`Settings` command) opens/focuses the new window; the old overlay is removed once the window covers every row.
+
+## Tasks
+
+- [x] T1 (S6) core: pages + structured row view + select/activate/adjust on `SettingsScreen`. inline.
+- [x] T2 (S3-S5) app: `canvas.rs` pixel renderer for a window (rects + text). inline.
+- [x] T3 (S3-S7) app: settings window (layout, hit testing, input), wired to the Settings command, overlay removed. inline.
+- [x] T4 (S1) docs: README, CHANGELOG, help text.
+
+## Log
+
+- Not yet seen in a real window: unit tests cover core page model and the layout/hit testing only. Needs a manual look (`cargo run`, `Ctrl+,`).
+
+- L1 (2026-12-08): "la version 1.0.0 va a contener una interfaz de configuracion como la de itemr2, investiga con playwarite los menus, las funcionalidades almacena las imagenes encontradas en una carpeta dentro del proyecto para revisarlas antes de iniciar el trabajo"
+- L2 (2026-12-08): "un solo perfil por ahora, me gustaria una interfaz grafica, no como esta atualmente que es dentro de la terminal seleccionar con enter cambiar los estados, la prefiero mas dinamica y esteticamene visible, podria ser una ventana flotante, no una terminal, algo mucho mas vistoso agradable"
+- L3 (2026-12-08): "la ventana del sistema aparte"
+- L4 (2026-12-08): "sí, empieza con el primer slice"
+- Route: all inline (one understood change per task, no parallel units).

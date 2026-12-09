@@ -1,5 +1,6 @@
 //! myTerm: a fast, native, cross-platform terminal emulator.
 
+mod canvas;
 mod chrome;
 mod clipboard;
 mod icon;
@@ -8,6 +9,7 @@ mod mouse;
 mod pointer;
 mod quads;
 mod renderer;
+mod settings_window;
 mod shortcuts;
 mod terminal;
 mod updater;
@@ -18,11 +20,12 @@ use std::sync::Arc;
 use clipboard::Clipboard;
 use myterm_core::keymap::{Command, Keymap};
 use myterm_core::layout::{Axis, PaneId, Rect};
-use myterm_core::settings::{Change, SettingsAction, SettingsKey, SettingsScreen, Themes};
+use myterm_core::settings::{Change, SettingsAction, SettingsScreen, Themes};
 use myterm_core::tabs::{Closed, Tabs};
 use myterm_core::update::{UpdateAction, UpdatePrompt, UpdateScreen};
 use myterm_core::{command_line, Config, Grid, SetupAction, SetupMenu, ShellPicker};
 use renderer::{grid_size, Focus, PaneView, Renderer, Theme};
+use settings_window::{Outcome, SettingsWindow};
 use shortcuts::Action;
 use terminal::{Terminal, UserEvent};
 use winit::application::ApplicationHandler;
@@ -65,8 +68,8 @@ struct App {
     picker: Option<ShellPicker>,
     /// Install menu for oh-my-zsh / oh-my-posh; mutually exclusive with `picker`.
     setup: Option<SetupMenu>,
-    /// Settings screen; while open it receives all keyboard input.
-    settings: Option<SettingsScreen>,
+    /// The settings window, an OS window of its own beside the terminal.
+    settings: Option<SettingsWindow>,
     /// First-run welcome screen; it takes all keyboard input while shown.
     welcome: bool,
     /// Help screen (settings location and shortcuts); takes all keyboard input.
@@ -229,7 +232,6 @@ impl App {
     fn show_waiting_update(&mut self) {
         if self.welcome
             || self.help
-            || self.settings.is_some()
             || self.picker.is_some()
             || self.setup.is_some()
             || self.update.is_some()
@@ -365,7 +367,6 @@ impl App {
     fn toggle_help(&mut self) {
         self.picker = None;
         self.setup = None;
-        self.settings = None;
         self.help = !self.help;
         self.request_redraw();
     }
@@ -381,63 +382,40 @@ impl App {
         self.request_redraw();
     }
 
-    /// Open the settings screen, or close it when already open.
-    fn toggle_settings(&mut self) {
-        self.picker = None;
-        self.setup = None;
-        self.help = false;
-        if self.settings.take().is_none() {
-            let themes = Themes {
-                zsh: myterm_core::themes::zsh_dir()
-                    .map(|dir| myterm_core::themes::zsh_themes(&dir))
-                    .unwrap_or_default(),
-                bash: myterm_core::themes::bash_dir()
-                    .map(|dir| myterm_core::themes::bash_themes(&dir))
-                    .unwrap_or_default(),
-                posh: myterm_core::themes::posh_dir()
-                    .map(|dir| myterm_core::themes::posh_themes(&dir))
-                    .unwrap_or_default(),
-            };
-            let mut screen = SettingsScreen::new(
-                &self.config,
-                &Config::available_shells(),
-                &themes,
-                &updater::current_version().to_string(),
-                &Config::default_path().display().to_string(),
-            );
-            if default_terminal_supported() {
-                screen = screen.with_default_terminal(default_terminal_is_set());
-            }
-            self.settings = Some(screen);
+    /// Open the settings window, or bring it forward when already open.
+    fn open_settings(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(window) = &self.settings {
+            window.focus();
+            return;
         }
-        self.request_redraw();
-    }
-
-    /// Handle a key on the settings screen. Every key is consumed.
-    fn on_settings_key(&mut self, event: &KeyEvent) {
-        let key = match &event.logical_key {
-            Key::Named(NamedKey::ArrowUp) => Some(SettingsKey::Up),
-            Key::Named(NamedKey::ArrowDown) => Some(SettingsKey::Down),
-            Key::Named(NamedKey::ArrowLeft) => Some(SettingsKey::Left),
-            Key::Named(NamedKey::ArrowRight) => Some(SettingsKey::Right),
-            Key::Named(NamedKey::Enter) => Some(SettingsKey::Enter),
-            Key::Named(NamedKey::Escape) => Some(SettingsKey::Escape),
-            Key::Named(NamedKey::Backspace) => Some(SettingsKey::Backspace),
-            _ if self.modifiers.control_key() || self.modifiers.alt_key() => None,
-            _ => event
-                .text
-                .as_ref()
-                .and_then(|text| text.chars().next())
-                .map(SettingsKey::Char),
+        let themes = Themes {
+            zsh: myterm_core::themes::zsh_dir()
+                .map(|dir| myterm_core::themes::zsh_themes(&dir))
+                .unwrap_or_default(),
+            bash: myterm_core::themes::bash_dir()
+                .map(|dir| myterm_core::themes::bash_themes(&dir))
+                .unwrap_or_default(),
+            posh: myterm_core::themes::posh_dir()
+                .map(|dir| myterm_core::themes::posh_themes(&dir))
+                .unwrap_or_default(),
         };
-        if let (Some(key), Some(screen)) = (key, self.settings.as_mut()) {
-            let action = screen.press(key);
-            self.run_settings_action(action);
+        let mut screen = SettingsScreen::new(
+            &self.config,
+            &Config::available_shells(),
+            &themes,
+            &updater::current_version().to_string(),
+            &Config::default_path().display().to_string(),
+        );
+        if default_terminal_supported() {
+            screen = screen.with_default_terminal(default_terminal_is_set());
         }
-        self.request_redraw();
+        match SettingsWindow::open(event_loop, event_loop.owned_display_handle(), screen) {
+            Ok(window) => self.settings = Some(window),
+            Err(err) => eprintln!("myterm: {err}"),
+        }
     }
 
-    /// Carry out what the settings screen asked for.
+    /// Carry out what the settings window asked for.
     fn run_settings_action(&mut self, action: SettingsAction) {
         match action {
             SettingsAction::None => {}
@@ -445,8 +423,8 @@ impl App {
             SettingsAction::CheckUpdates => updater::spawn_check(self.proxy.clone(), true),
             SettingsAction::Save(change) => {
                 let notice = self.apply_change(&change);
-                if let Some(screen) = self.settings.as_mut() {
-                    screen.set_notice(&notice);
+                if let Some(window) = self.settings.as_mut() {
+                    window.set_notice(&notice);
                 }
             }
         }
@@ -531,7 +509,6 @@ impl App {
     fn toggle_setup(&mut self) {
         self.picker = None;
         self.help = false;
-        self.settings = None;
         if self.setup.take().is_none() {
             self.setup = Some(SetupMenu::detect(&self.config.resolved_shell()));
         }
@@ -943,9 +920,6 @@ impl App {
                 rows,
             ));
         }
-        if let Some(screen) = &self.settings {
-            return Some(screen.render(cols, rows));
-        }
         match (&self.setup, &self.picker) {
             (Some(menu), _) => Some(menu.render(cols, rows)),
             (None, Some(picker)) => Some(picker.render(cols, rows)),
@@ -1050,12 +1024,7 @@ impl App {
         let command = shortcuts::chord_of(&event.logical_key, self.modifiers)
             .and_then(|chord| self.keymap.lookup(&chord));
         if command == Some(Command::Settings) && !event.repeat {
-            self.toggle_settings();
-            return;
-        }
-        if self.settings.is_some() {
-            self.on_settings_key(event);
-            self.show_waiting_update();
+            self.open_settings(event_loop);
             return;
         }
         if command == Some(Command::Help) && !event.repeat {
@@ -1145,11 +1114,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::UpdateFound(found) => {
                 if self.update.is_some() {
                     // Already looking at an update screen; leave it alone.
-                } else if self.welcome
-                    || self.help
-                    || self.settings.is_some()
-                    || self.picker.is_some()
-                    || self.setup.is_some()
+                } else if self.welcome || self.help || self.picker.is_some() || self.setup.is_some()
                 {
                     self.update_waiting = Some(*found);
                 } else {
@@ -1215,9 +1180,17 @@ impl ApplicationHandler<UserEvent> for App {
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
+        window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(window) = self.settings.as_mut().filter(|w| w.id() == window_id) {
+            match window.on_event(&event) {
+                Outcome::None => {}
+                Outcome::Close => self.settings = None,
+                Outcome::Act(action) => self.run_settings_action(action),
+            }
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
                 for terminal in self.sessions.values_mut() {

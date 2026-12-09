@@ -717,7 +717,7 @@ impl Renderer {
 }
 
 /// Convert an 8-bit sRGB channel to linear light in `0.0..=1.0`.
-fn srgb_to_linear(value: u8) -> f64 {
+pub(crate) fn srgb_to_linear(value: u8) -> f64 {
     let v = value as f64 / 255.0;
     if v <= 0.04045 {
         v / 12.92
@@ -804,7 +804,7 @@ pub fn grid_size(size: PhysicalSize<u32>, cell: (f32, f32), pad: f32) -> (u16, u
 
 /// What to do with the result of acquiring the next frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Recovery {
+pub(crate) enum Recovery {
     /// Draw into the acquired frame.
     Draw,
     /// Draw, then reconfigure the surface for the next frame.
@@ -819,7 +819,7 @@ enum Recovery {
 /// surface that never recovers cannot spin the event loop.
 const MAX_FRAME_RETRIES: u8 = 3;
 
-fn recovery(status: &CurrentSurfaceTexture) -> Recovery {
+pub(crate) fn recovery(status: &CurrentSurfaceTexture) -> Recovery {
     match status {
         CurrentSurfaceTexture::Success(_) => Recovery::Draw,
         CurrentSurfaceTexture::Suboptimal(_) => Recovery::DrawThenReconfigure,
@@ -832,7 +832,7 @@ fn recovery(status: &CurrentSurfaceTexture) -> Recovery {
     }
 }
 
-fn should_retry(failed_frames: u8) -> bool {
+pub(crate) fn should_retry(failed_frames: u8) -> bool {
     (1..=MAX_FRAME_RETRIES).contains(&failed_frames)
 }
 

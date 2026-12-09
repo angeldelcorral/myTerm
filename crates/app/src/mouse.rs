@@ -72,7 +72,6 @@ impl App {
             || self.picker.is_some()
             || self.setup.is_some()
             || self.update.is_some()
-            || self.settings.is_some()
     }
 
     fn cell_metrics(&self) -> Option<((f32, f32), (u16, u16))> {
@@ -198,18 +197,6 @@ impl App {
             if state == ElementState::Released {
                 self.pointer.grab = Grab::None;
             }
-            // A click on a settings row uses it, unless a notice covers it.
-            if state == ElementState::Pressed
-                && button == MouseButton::Left
-                && self.update.is_none()
-            {
-                let row = self.pointer.cell.map(|(_, row)| usize::from(row));
-                if let (Some(row), Some(screen)) = (row, self.settings.as_mut()) {
-                    let action = screen.click(row);
-                    self.run_settings_action(action);
-                    self.request_redraw();
-                }
-            }
             return;
         }
         let Some(mapped) = mapped(button) else {
@@ -228,7 +215,7 @@ impl App {
         match self.hit_at(cell) {
             Hit::Tab(crate::chrome::SETTINGS_BUTTON) => {
                 if button == Button::Left {
-                    self.toggle_settings();
+                    self.open_settings(event_loop);
                 }
             }
             Hit::Tab(index) if index >= self.tabs.len() => {

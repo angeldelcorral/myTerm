@@ -63,6 +63,60 @@ impl Theme {
             selection_foreground: parse_hex(&config.selection_foreground),
         }
     }
+
+    /// The color of an indexed or true color; `dim` fades it toward the
+    /// background of an inactive pane.
+    fn tone(&self, color: CellColor, default: Rgb, dim: bool) -> Rgb {
+        let rgb = match color {
+            CellColor::Default => default,
+            CellColor::Indexed(index) => xterm_256(index),
+            CellColor::Rgb(r, g, b) => (r, g, b),
+        };
+        if dim {
+            mix(rgb, self.background, INACTIVE_FADE)
+        } else {
+            rgb
+        }
+    }
+
+    /// The text color of a cell.
+    pub(crate) fn pane_rgb(&self, attrs: CellAttrs, dim: bool) -> Rgb {
+        self.tone(attrs.fg, self.foreground, dim)
+    }
+
+    pub(crate) fn pane_color(&self, attrs: CellAttrs, dim: bool) -> GpuColor {
+        let (r, g, b) = self.pane_rgb(attrs, dim);
+        GpuColor::rgb(r, g, b)
+    }
+
+    /// Fill (if any) and text color of a cell. Selected cells always use the
+    /// selection colors, whatever their own colors are. Otherwise a cell with a
+    /// background color is filled with it; reversed cells swap the two, taking
+    /// the pane's ground for a missing background.
+    pub(crate) fn cell_paint(
+        &self,
+        attrs: CellAttrs,
+        dim: bool,
+        ground: Rgb,
+    ) -> (Option<Rgb>, GpuColor) {
+        if attrs.selected {
+            let fill = self.selection_background;
+            let text = self
+                .selection_foreground
+                .unwrap_or_else(|| contrast_text(fill));
+            return (Some(fill), to_gpu_color(text));
+        }
+        let background = match attrs.bg {
+            CellColor::Default => None,
+            color => Some(self.tone(color, self.background, dim)),
+        };
+        if attrs.reverse {
+            let text = background.unwrap_or(ground);
+            (Some(self.pane_rgb(attrs, dim)), to_gpu_color(text))
+        } else {
+            (background, self.pane_color(attrs, dim))
+        }
+    }
 }
 
 fn parse_hex(value: &str) -> Option<Rgb> {
@@ -608,7 +662,7 @@ impl Renderer {
                     }
                 }
             }
-            let pane_default = self.pane_color(CellAttrs::default(), dim);
+            let pane_default = self.theme.pane_color(CellAttrs::default(), dim);
             // Text never spills outside its own pane.
             let bounds = TextBounds {
                 left: pane_left.floor() as i32,
@@ -622,32 +676,24 @@ impl Renderer {
                 let mut col = 0usize;
                 while col < cells.len() {
                     let start = col;
-                    let (fill, color) = self.cell_paint(cells[col].attrs, dim, ground);
+                    let (fill, color) = self.theme.cell_paint(cells[col].attrs, dim, ground);
+                    let mut text = String::new();
+                    while col < cells.len()
+                        && self.theme.cell_paint(cells[col].attrs, dim, ground) == (fill, color)
+                    {
+                        let cell = cells[col];
+                        text.push(if cell.attrs.hidden { ' ' } else { cell.ch });
+                        col += 1;
+                    }
+                    // One rectangle for the whole run, not one per cell.
                     if let Some(fill) = fill {
                         boxes.push((
                             pane_left + start as f32 * cell_width,
                             pane_top + row as f32 * line_height,
-                            cell_width,
+                            (col - start) as f32 * cell_width,
                             line_height,
                             fill,
                         ));
-                    }
-                    let mut text = String::new();
-                    while col < cells.len()
-                        && self.cell_paint(cells[col].attrs, dim, ground) == (fill, color)
-                    {
-                        if let Some(fill) = fill.filter(|_| col > start) {
-                            boxes.push((
-                                pane_left + col as f32 * cell_width,
-                                pane_top + row as f32 * line_height,
-                                cell_width,
-                                line_height,
-                                fill,
-                            ));
-                        }
-                        let cell = cells[col];
-                        text.push(if cell.attrs.hidden { ' ' } else { cell.ch });
-                        col += 1;
                     }
 
                     // Skip runs that are visually empty in the default color.
@@ -868,44 +914,6 @@ impl Renderer {
         self.atlas.trim();
         false
     }
-
-    /// The text color of a cell; `dim` fades it toward the background of an
-    /// inactive pane.
-    fn pane_rgb(&self, attrs: CellAttrs, dim: bool) -> Rgb {
-        let rgb = match attrs.fg {
-            CellColor::Default => self.theme.foreground,
-            CellColor::Indexed(index) => xterm_256(index),
-            CellColor::Rgb(r, g, b) => (r, g, b),
-        };
-        if dim {
-            mix(rgb, self.theme.background, INACTIVE_FADE)
-        } else {
-            rgb
-        }
-    }
-
-    fn pane_color(&self, attrs: CellAttrs, dim: bool) -> GpuColor {
-        let (r, g, b) = self.pane_rgb(attrs, dim);
-        GpuColor::rgb(r, g, b)
-    }
-
-    /// Fill (if any) and text color of a cell. Selected cells always use the
-    /// selection colors, whatever their own colors are; reversed cells show
-    /// the pane's ground on a fill of their text color.
-    fn cell_paint(&self, attrs: CellAttrs, dim: bool, ground: Rgb) -> (Option<Rgb>, GpuColor) {
-        if attrs.selected {
-            let fill = self.theme.selection_background;
-            let text = self
-                .theme
-                .selection_foreground
-                .unwrap_or_else(|| contrast_text(fill));
-            (Some(fill), to_gpu_color(text))
-        } else if attrs.reverse {
-            (Some(self.pane_rgb(attrs, dim)), to_gpu_color(ground))
-        } else {
-            (None, self.pane_color(attrs, dim))
-        }
-    }
 }
 
 /// Convert an 8-bit sRGB channel to linear light in `0.0..=1.0`.
@@ -1034,7 +1042,77 @@ pub(crate) fn should_retry(failed_frames: u8) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::rule_thickness;
+    use super::{rule_thickness, to_gpu_color, xterm_256, CellAttrs, CellColor, Theme};
+
+    #[test]
+    fn a_cell_with_a_background_color_is_filled_with_it() {
+        let theme = Theme::default();
+        let ground = (1, 2, 3);
+        let rgb = CellAttrs {
+            bg: CellColor::Rgb(10, 20, 30),
+            ..Default::default()
+        };
+        assert_eq!(theme.cell_paint(rgb, false, ground).0, Some((10, 20, 30)));
+        let indexed = CellAttrs {
+            bg: CellColor::Indexed(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            theme.cell_paint(indexed, false, ground).0,
+            Some(xterm_256(1))
+        );
+        // The default background is the pane's own: nothing to fill.
+        assert_eq!(
+            theme.cell_paint(CellAttrs::default(), false, ground).0,
+            None
+        );
+    }
+
+    #[test]
+    fn reverse_video_swaps_the_two_colors_and_selection_still_wins() {
+        let theme = Theme::default();
+        let ground = (1, 2, 3);
+        let both = CellAttrs {
+            fg: CellColor::Rgb(200, 0, 0),
+            bg: CellColor::Rgb(0, 0, 200),
+            reverse: true,
+            ..Default::default()
+        };
+        let (fill, text) = theme.cell_paint(both, false, ground);
+        assert_eq!(fill, Some((200, 0, 0)));
+        assert_eq!(text, to_gpu_color((0, 0, 200)));
+        // Without a background the text takes the pane's ground, as before.
+        let only_fg = CellAttrs {
+            reverse: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            theme.cell_paint(only_fg, false, ground),
+            (Some(theme.foreground), to_gpu_color(ground))
+        );
+        let selected = CellAttrs {
+            bg: CellColor::Rgb(0, 0, 200),
+            selected: true,
+            ..both
+        };
+        assert_eq!(
+            theme.cell_paint(selected, false, ground).0,
+            Some(theme.selection_background)
+        );
+    }
+
+    #[test]
+    fn an_inactive_pane_fades_a_background_toward_the_window_background() {
+        let theme = Theme::default();
+        let attrs = CellAttrs {
+            bg: CellColor::Rgb(255, 0, 0),
+            ..Default::default()
+        };
+        let lit = theme.cell_paint(attrs, false, theme.background).0.unwrap();
+        let dimmed = theme.cell_paint(attrs, true, theme.background).0.unwrap();
+        assert_ne!(lit, dimmed);
+        assert!(dimmed.0 < lit.0);
+    }
 
     #[test]
     fn the_font_list_has_each_monospace_family_once_in_alphabetical_order() {

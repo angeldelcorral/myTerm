@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Background colors set by programs are drawn (they were ignored). Programs such
+  as Claude Code and opencode mark their own mouse selection with a background
+  color, so dragging now shows. The same goes for status bars, diffs and
+  highlighted lines. A screen with many filled areas is no longer cut off after
+  128 rectangles, and reverse video swaps the text and background colors.
+
 ### Changed
 
 - The **Font** setting is a list of the monospace fonts installed on the system

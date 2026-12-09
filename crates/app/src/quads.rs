@@ -12,7 +12,8 @@ use wgpu::{
 };
 
 /// Most rectangles drawn in one frame; any further ones are dropped.
-const MAX_RECTS: usize = 128;
+/// Rectangles one frame can hold: a busy full-screen program fills hundreds.
+const MAX_RECTS: usize = 4096;
 const VERTICES_PER_RECT: usize = 6;
 /// Two position floats and four color floats.
 const FLOATS_PER_VERTEX: usize = 6;

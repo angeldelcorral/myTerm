@@ -431,6 +431,13 @@ impl App {
         if default_terminal_supported() {
             screen = screen.with_default_terminal(default_terminal_is_set());
         }
+        if self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| !r.supports_opacity())
+        {
+            screen = screen.without_opacity();
+        }
         match SettingsWindow::open(event_loop, event_loop.owned_display_handle(), screen) {
             Ok(window) => self.settings = Some(window),
             Err(err) => eprintln!("myterm: {err}"),

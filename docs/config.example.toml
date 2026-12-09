@@ -46,11 +46,24 @@ family = "JetBrainsMono Nerd Font"
 size = 14.0
 # Draw all text in bold weight.
 bold = false
+# Height of a line as a multiple of the font size, from 1.0 to 2.0.
+line_height = 1.3
+# Join pairs like -> or != into one symbol when the font has such ligatures.
+ligatures = true
+
+[cursor]
+# "block" (a filled cell), "bar" (a thin line at the left) or "underline".
+shape = "block"
+# Blink while idle. The cursor stays on while you type.
+blink = false
 
 [window]
 width = 1024
 height = 640
 title = "myTerm"
+# How solid the window background is, from 0.3 to 1.0. Text stays solid. Needs
+# a compositor that supports transparency; otherwise it has no effect.
+opacity = 1.0
 
 [theme]
 # All colors are #rrggbb. Invalid values fall back to the default.

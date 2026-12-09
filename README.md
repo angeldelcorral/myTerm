@@ -162,10 +162,12 @@ offered only when the desktop entry is installed.
 Press `Ctrl+,` (`Cmd+,` on macOS), or click the cog at the left end of the tab
 bar, to open the settings window, so you never have to edit a file. It is a
 window of its own beside the terminal, with a sidebar of pages: **Terminal**
-(shell, font, font size, bold text, scrollback, default terminal), **Colors** (a preview
+(shell, scrollback, default terminal), **Text** (font, font size, bold text,
+line height, ligatures), **Colors** (a preview
 of terminal output, a preset and the text, background, cursor and selection
 colors, applied to the terminal as you change them), **Window** (title, which
-changes at once, and the size the window opens with), **Keys** (every shortcut:
+changes at once, the size the window opens with, and opacity), **Cursor**
+(block, bar or underline, and blinking), **Keys** (every shortcut:
 click one and press the new keys; `Backspace` removes it, `Esc` cancels, a chord
 another command uses is refused, and **Reset all** restores the defaults),
 **Shell themes** (the
@@ -200,11 +202,18 @@ zsh_theme = "agnoster"
 family = "monospace"
 size = 14.0
 bold = false
+line_height = 1.3   # 1.0 to 2.0, times the font size
+ligatures = true    # join pairs like -> or != when the font has them
+
+[cursor]
+shape = "block"     # "block", "bar" or "underline"
+blink = false
 
 [window]
 width = 1024
 height = 640
 title = "myTerm"
+opacity = 1.0       # 0.3 to 1.0; the background only, text stays solid
 
 [update]
 check = true   # false: never look for updates on your own

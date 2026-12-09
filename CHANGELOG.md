@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A **Text** page (font, size, bold, and new **line height** and **ligatures**
+  settings; the font rows moved here from Terminal) and a **Cursor** page: a
+  block, a bar or an underline, and optional blinking, which stays on while you
+  type. They apply at once.
+- **Opacity** on the Window page (`window.opacity`, 30 to 100 percent) makes the
+  window background see-through while the text stays solid. It needs a
+  compositor with transparency support; the page says when there is none.
 - **Scrollback** (Terminal page) and a **Window** page: title, and the width and
   height the window opens with.
 - A **Keys** page: click a shortcut and press the new keys. A chord another

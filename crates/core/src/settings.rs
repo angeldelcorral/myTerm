@@ -4,7 +4,10 @@
 //! and feeds it clicks and keys; the application saves whatever
 //! [`SettingsAction::Save`] reports.
 
+use std::collections::BTreeMap;
+
 use crate::config::Config;
+use crate::keymap::{Chord, Command, KeyBinding, Keymap};
 use crate::palette::{normalize_hex, preset_of, ThemeKey, PRESETS};
 use crate::themes::Theme;
 
@@ -25,6 +28,13 @@ pub enum Change {
     BashTheme(String),
     PoshTheme(String),
     UpdateCheck(bool),
+    /// A shortcut for `command`, or none (`None`) so it has no shortcut.
+    Shortcut {
+        command: Command,
+        chord: Option<String>,
+    },
+    /// Every shortcut back to its default.
+    ResetShortcuts,
     /// Lines of scrollback kept per pane.
     Scrollback(u32),
     WindowWidth(u32),
@@ -76,6 +86,8 @@ enum Field {
     WindowWidth,
     WindowHeight,
     WindowTitle,
+    Shortcut(Command),
+    ResetShortcuts,
 }
 
 /// What each row looks like and how it reacts.
@@ -97,7 +109,10 @@ enum Kind {
         unit: &'static str,
     },
     Toggle(bool),
-    Button,
+    /// A button with its caption.
+    Button(&'static str),
+    /// A keyboard shortcut, captured by pressing it.
+    Shortcut,
     /// A `#rrggbb` color; empty means automatic.
     Color(String),
 }
@@ -114,6 +129,7 @@ pub enum Page {
     Terminal,
     Colors,
     Window,
+    Keys,
     ShellThemes,
     Updates,
     About,
@@ -121,10 +137,11 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::Terminal,
         Page::Colors,
         Page::Window,
+        Page::Keys,
         Page::ShellThemes,
         Page::Updates,
         Page::About,
@@ -135,6 +152,7 @@ impl Page {
             Page::Terminal => "Terminal",
             Page::Colors => "Colors",
             Page::Window => "Window",
+            Page::Keys => "Keys",
             Page::ShellThemes => "Shell themes",
             Page::Updates => "Updates",
             Page::About => "About",
@@ -162,7 +180,15 @@ pub enum Control {
         value: u32,
         unit: &'static str,
     },
-    Button,
+    /// A button with its caption.
+    Button(&'static str),
+    /// A shortcut: the keys as shown (`unbound` when none), whether it differs
+    /// from the default, and whether it is waiting for a new one.
+    Shortcut {
+        keys: String,
+        custom: bool,
+        capturing: bool,
+    },
     /// A color: `value` is the `#rrggbb` shown (or the text being typed), empty
     /// meaning automatic.
     Color {
@@ -192,6 +218,7 @@ impl Field {
             | Field::DefaultTerminal
             | Field::Scrollback => Page::Terminal,
             Field::WindowWidth | Field::WindowHeight | Field::WindowTitle => Page::Window,
+            Field::Shortcut(_) | Field::ResetShortcuts => Page::Keys,
             Field::ZshTheme | Field::BashTheme | Field::PoshTheme => Page::ShellThemes,
             Field::BackgroundCheck | Field::CheckNow => Page::Updates,
             Field::ColorPreset | Field::Color(_) => Page::Colors,
@@ -210,6 +237,10 @@ impl Field {
             Field::WindowTitle => 40,
             Field::WindowWidth => 41,
             Field::WindowHeight => 42,
+            Field::ResetShortcuts => 49,
+            Field::Shortcut(command) => {
+                50 + Command::ALL.iter().position(|c| *c == command).unwrap_or(0)
+            }
             Field::ColorPreset => 5,
             Field::Color(key) => 6 + ThemeKey::ALL.iter().position(|k| *k == key).unwrap_or(0),
             Field::ZshTheme => 20,
@@ -235,6 +266,11 @@ pub struct SettingsScreen {
     /// The text being typed into a text row, when editing.
     editing: Option<String>,
     notice: String,
+    /// The shortcut row waiting for a key press.
+    capturing: Option<usize>,
+    /// `[keys]` as written, and the shortcuts they give.
+    overrides: BTreeMap<String, KeyBinding>,
+    keymap: Keymap,
     version: String,
     config_path: String,
 }
@@ -295,6 +331,7 @@ impl SettingsScreen {
             .collect();
         let current = |theme: &Option<String>| theme.clone().unwrap_or_default();
         let integration = &config.shell_integration;
+        let mac = cfg!(target_os = "macos");
         let rows = vec![
             Row {
                 field: Field::Shell,
@@ -346,7 +383,7 @@ impl SettingsScreen {
             Row {
                 field: Field::CheckNow,
                 label: "Check for updates now",
-                kind: Kind::Button,
+                kind: Kind::Button("Check now"),
             },
             Row {
                 field: Field::Scrollback,
@@ -393,6 +430,17 @@ impl SettingsScreen {
             },
         ];
         let mut rows = rows;
+        rows.push(Row {
+            field: Field::ResetShortcuts,
+            label: "Shortcuts",
+            kind: Kind::Button("Reset all"),
+        });
+        rows.extend(Command::ALL.iter().map(|command| Row {
+            field: Field::Shortcut(*command),
+            // "Close pane (the last pane...)": the part before the detail.
+            label: command.describe().split(" (").next().unwrap_or_default(),
+            kind: Kind::Shortcut,
+        }));
         rows.extend(ThemeKey::ALL.iter().map(|key| Row {
             field: Field::Color(*key),
             label: key.label(),
@@ -403,6 +451,9 @@ impl SettingsScreen {
             selected: 0,
             editing: None,
             notice: String::new(),
+            capturing: None,
+            keymap: Keymap::new(mac, &config.keys).0,
+            overrides: config.keys.clone(),
             version: version.to_string(),
             config_path: config_path.to_string(),
         }
@@ -417,6 +468,56 @@ impl SettingsScreen {
             kind: Kind::Toggle(current),
         });
         self
+    }
+
+    /// Whether a text row is being typed into or a shortcut is waiting for its
+    /// keys, so the window must not use keys as commands.
+    pub fn is_busy(&self) -> bool {
+        self.editing.is_some() || self.capturing.is_some()
+    }
+
+    /// Whether a shortcut row is waiting for a key press.
+    pub fn is_capturing(&self) -> bool {
+        self.capturing.is_some()
+    }
+
+    fn rebuild_keymap(&mut self) {
+        self.keymap = Keymap::new(cfg!(target_os = "macos"), &self.overrides).0;
+    }
+
+    /// The key press `chord` for the shortcut being captured. A chord that
+    /// cannot be a shortcut, or is another command's, is refused with a notice
+    /// and the row keeps waiting.
+    pub fn capture(&mut self, chord: Chord) -> SettingsAction {
+        let Some(index) = self.capturing else {
+            return SettingsAction::None;
+        };
+        let Field::Shortcut(command) = self.rows[index].field else {
+            return SettingsAction::None;
+        };
+        let text = chord.display(self.keymap.is_mac());
+        if let Err(why) = Chord::parse(&text) {
+            self.notice = format!("{text} cannot be a shortcut: {why}.");
+            return SettingsAction::None;
+        }
+        if let Some(other) = self.keymap.lookup(&chord).filter(|c| *c != command) {
+            self.notice = format!("{text} is already used by \"{}\".", other.describe());
+            return SettingsAction::None;
+        }
+        self.bind(command, Some(text))
+    }
+
+    fn bind(&mut self, command: Command, chord: Option<String>) -> SettingsAction {
+        self.capturing = None;
+        let written = chord.clone().unwrap_or_else(|| "none".to_string());
+        self.overrides
+            .insert(command.name().to_string(), KeyBinding::One(written));
+        self.rebuild_keymap();
+        self.notice = match &chord {
+            Some(text) => format!("{} is now {text}.", command.describe()),
+            None => format!("{} has no shortcut now.", command.describe()),
+        };
+        SettingsAction::Save(Change::Shortcut { command, chord })
     }
 
     /// Whether a text row is being typed into, so keys are letters, not commands.
@@ -466,7 +567,21 @@ impl SettingsScreen {
                 value: *value,
                 unit,
             },
-            Kind::Button => Control::Button,
+            Kind::Button(caption) => Control::Button(caption),
+            Kind::Shortcut => {
+                let Field::Shortcut(command) = self.rows[index].field else {
+                    return Control::Shortcut {
+                        keys: String::new(),
+                        custom: false,
+                        capturing: false,
+                    };
+                };
+                Control::Shortcut {
+                    keys: self.keymap.keys_text(command),
+                    custom: self.overrides.contains_key(command.name()),
+                    capturing: self.capturing == Some(index),
+                }
+            }
             Kind::Color(value) => Control::Color {
                 value: match (&self.editing, index == self.selected) {
                     (Some(buffer), true) => buffer.clone(),
@@ -479,7 +594,7 @@ impl SettingsScreen {
 
     /// Make row `index` the selected one (ignored while typing into a row).
     pub fn select(&mut self, index: usize) {
-        if self.editing.is_none() && index < self.rows.len() {
+        if !self.is_busy() && index < self.rows.len() {
             self.selected = index;
         }
     }
@@ -487,7 +602,7 @@ impl SettingsScreen {
     /// Use row `index` as a click on it does: toggle, cycle a choice forward,
     /// start editing text or press the button.
     pub fn activate_row(&mut self, index: usize) -> SettingsAction {
-        if self.editing.is_some() || index >= self.rows.len() {
+        if self.is_busy() || index >= self.rows.len() {
             return SettingsAction::None;
         }
         self.selected = index;
@@ -497,7 +612,7 @@ impl SettingsScreen {
     /// Move row `index` one step (`-1` or `1`): previous or next choice, a
     /// point smaller or larger, or a toggle flip.
     pub fn adjust_row(&mut self, index: usize, direction: i32) -> SettingsAction {
-        if self.editing.is_some() || index >= self.rows.len() {
+        if self.is_busy() || index >= self.rows.len() {
             return SettingsAction::None;
         }
         self.selected = index;
@@ -515,6 +630,17 @@ impl SettingsScreen {
     }
 
     pub fn press(&mut self, key: SettingsKey) -> SettingsAction {
+        if let Some(index) = self.capturing {
+            return match (key, self.rows[index].field) {
+                (SettingsKey::Escape, _) => {
+                    self.capturing = None;
+                    self.notice.clear();
+                    SettingsAction::None
+                }
+                (SettingsKey::Backspace, Field::Shortcut(command)) => self.bind(command, None),
+                _ => SettingsAction::None,
+            };
+        }
         if let Some(buffer) = self.editing.as_mut() {
             return match key {
                 SettingsKey::Char(c) if !c.is_control() => {
@@ -655,7 +781,19 @@ impl SettingsScreen {
                 self.editing = Some(current.clone());
                 SettingsAction::None
             }
-            Kind::Button => SettingsAction::CheckUpdates,
+            Kind::Button(_) if self.rows[self.selected].field == Field::ResetShortcuts => {
+                self.overrides.clear();
+                self.rebuild_keymap();
+                self.notice = "Every shortcut is back to its default.".to_string();
+                SettingsAction::Save(Change::ResetShortcuts)
+            }
+            Kind::Button(_) => SettingsAction::CheckUpdates,
+            Kind::Shortcut => {
+                self.capturing = Some(self.selected);
+                self.notice =
+                    "Press the new shortcut. Backspace removes it, Esc cancels.".to_string();
+                SettingsAction::None
+            }
             Kind::Choice { .. } | Kind::Toggle(_) | Kind::Size(_) | Kind::Count { .. } => {
                 self.step(1)
             }
@@ -979,6 +1117,9 @@ mod tests {
             ]
         );
         assert_eq!(labels(Page::Window), ["Title", "Width", "Height"]);
+        let keys = labels(Page::Keys);
+        assert_eq!(keys.len(), 1 + Command::ALL.len());
+        assert_eq!(&keys[..3], ["Shortcuts", "New tab", "Close pane"]);
         assert_eq!(
             labels(Page::ShellThemes),
             ["oh-my-zsh theme", "oh-my-bash theme", "oh-my-posh theme"]
@@ -989,7 +1130,7 @@ mod tests {
         );
         assert!(labels(Page::About).is_empty());
         let total: usize = Page::ALL.iter().map(|p| screen.rows_on(*p).len()).sum();
-        assert_eq!(total, 20);
+        assert_eq!(total, 43);
     }
 
     #[test]
@@ -1189,6 +1330,105 @@ mod tests {
             s.press(SettingsKey::Enter),
             SettingsAction::Save(Change::WindowTitle("work".into()))
         );
+    }
+
+    fn shortcut_row(s: &SettingsScreen, label: &str) -> (usize, String, bool, bool) {
+        let row = s
+            .rows_on(Page::Keys)
+            .into_iter()
+            .find(|r| r.label == label)
+            .unwrap();
+        match row.control {
+            Control::Shortcut {
+                keys,
+                custom,
+                capturing,
+            } => (row.index, keys, custom, capturing),
+            other => panic!("not a shortcut: {other:?}"),
+        }
+    }
+
+    fn chord(text: &str) -> Chord {
+        Chord::parse(text).unwrap()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_shortcut_is_captured_saved_and_shown_as_custom() {
+        let mut s = screen();
+        let (index, keys, custom, _) = shortcut_row(&s, "New tab");
+        assert_eq!((keys.as_str(), custom), ("Ctrl+Shift+T", false));
+        assert_eq!(s.activate_row(index), SettingsAction::None);
+        assert!(s.is_capturing() && s.is_busy());
+        assert_eq!(
+            s.capture(chord("Ctrl+Alt+N")),
+            SettingsAction::Save(Change::Shortcut {
+                command: Command::NewTab,
+                chord: Some("Ctrl+Alt+N".into())
+            })
+        );
+        assert!(!s.is_capturing());
+        let (_, keys, custom, capturing) = shortcut_row(&s, "New tab");
+        assert_eq!(
+            (keys.as_str(), custom, capturing),
+            ("Ctrl+Alt+N", true, false)
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_chord_used_by_another_command_or_unusable_is_refused_and_the_row_keeps_waiting() {
+        let mut s = screen();
+        let (index, ..) = shortcut_row(&s, "New tab");
+        s.activate_row(index);
+        assert_eq!(s.capture(chord("Ctrl+Shift+W")), SettingsAction::None);
+        assert!(s.notice().contains("already used") && s.notice().contains("Close pane"));
+        assert!(s.is_capturing());
+        let bare = Chord::of_press(false, false, false, false, crate::keymap::Key::Char('a'));
+        assert_eq!(s.capture(bare), SettingsAction::None);
+        assert!(s.notice().contains("cannot be a shortcut"));
+        assert!(s.is_capturing());
+        assert_eq!(shortcut_row(&s, "New tab").1, "Ctrl+Shift+T", "unchanged");
+        // Its own chord is fine: nothing else uses it.
+        assert!(matches!(
+            s.capture(chord("Ctrl+Shift+T")),
+            SettingsAction::Save(_)
+        ));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn backspace_unbinds_escape_cancels_and_reset_restores_every_default() {
+        let mut s = screen();
+        let (index, ..) = shortcut_row(&s, "Paste");
+        s.activate_row(index);
+        assert_eq!(s.press(SettingsKey::Escape), SettingsAction::None);
+        assert!(!s.is_capturing());
+        assert_eq!(shortcut_row(&s, "Paste").1, "Ctrl+Shift+V");
+        s.activate_row(index);
+        assert_eq!(
+            s.press(SettingsKey::Backspace),
+            SettingsAction::Save(Change::Shortcut {
+                command: Command::Paste,
+                chord: None
+            })
+        );
+        let (_, keys, custom, _) = shortcut_row(&s, "Paste");
+        assert_eq!((keys.as_str(), custom), ("unbound", true));
+        let (reset, ..) = {
+            let row = s
+                .rows_on(Page::Keys)
+                .into_iter()
+                .find(|r| r.label == "Shortcuts")
+                .unwrap();
+            (row.index,)
+        };
+        assert_eq!(
+            s.activate_row(reset),
+            SettingsAction::Save(Change::ResetShortcuts)
+        );
+        let (_, keys, custom, _) = shortcut_row(&s, "Paste");
+        assert_eq!((keys.as_str(), custom), ("Ctrl+Shift+V", false));
     }
 
     #[test]

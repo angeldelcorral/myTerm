@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-09
+
+### Fixed
+
+- Dead keys and compose sequences (`~`, `"`, accents) are typed with the same
+  keys as in other applications: myTerm now takes composed text from the
+  system's input method.
+- The Opacity setting is hidden on systems that cannot draw a see-through
+  window, where it had no effect.
+
 ## [1.1.0] - 2026-12-09
 
 ### Added

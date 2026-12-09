@@ -6,8 +6,8 @@ myTerm is a from-scratch, MIT-licensed terminal focused on one thing: a small,
 predictable, GPU-accelerated core that starts instantly and stays out of your
 way. It is inspired by the ergonomics of iTerm2 but shares no code with it.
 
-> **Status: early development (0.9.0).** The emulation core, PTY bridge and GPU
-> renderer are working and tested. See [Roadmap](#roadmap) for what is not here
+> **Status: 1.0.0.** The emulation core, PTY bridge, GPU renderer and the
+> settings window are working and tested. See [Roadmap](#roadmap) for what is not here
 > yet.
 
 ## Highlights
@@ -370,8 +370,8 @@ Planned, not yet implemented:
 - **Automatic prompt activation.** After installing oh-my-posh or oh-my-zsh you
   still add the init line to your shell profile yourself; the menu tells you
   which one.
-- Font ligatures and font fallback chains.
-- Ligature-aware shaping tuning and HiDPI polish.
+- Font fallback chains, a minimum text contrast and window padding settings.
+- HiDPI polish.
 - Windows and macOS release packaging.
 
 ## Contributing

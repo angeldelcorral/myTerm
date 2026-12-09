@@ -7,33 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-08
+
 ### Changed
 
-- Settings open in a window of their own, with a sidebar of pages (Terminal,
-  Shell themes, Updates, About) and clickable controls, instead of an
-  in-terminal screen driven with Enter.
+- Settings open in a window of their own beside the terminal, with a sidebar of
+  pages and clickable controls (Terminal, Text, Colors, Cursor, Window, Keys,
+  Shell themes, Updates, About), instead of an in-terminal screen driven with
+  Enter. Every change is saved at once; pages longer than the window scroll
+  with the wheel, and the keyboard keeps the selected row in view.
+- The font rows moved from Terminal to the new Text page.
 
 ### Added
 
-- A **Text** page (font, size, bold, and new **line height** and **ligatures**
-  settings; the font rows moved here from Terminal) and a **Cursor** page: a
-  block, a bar or an underline, and optional blinking, which stays on while you
-  type. They apply at once.
-- **Opacity** on the Window page (`window.opacity`, 30 to 100 percent) makes the
-  window background see-through while the text stays solid. It needs a
-  compositor with transparency support; the page says when there is none.
-- **Scrollback** (Terminal page) and a **Window** page: title, and the width and
-  height the window opens with.
-- A **Keys** page: click a shortcut and press the new keys. A chord another
+- **Colors** page: a live preview of terminal output, seven presets (Default,
+  Dracula, Nord, Tokyo Night, Gruvbox Dark, Solarized Dark, Light) and the
+  text, background, cursor and selection colors, typed as `#rrggbb`. Changes
+  reach the terminal at once and are saved to `[theme]`.
+- **Text** page: font, size and bold, plus **line height** (`font.line_height`)
+  and **ligatures** (`font.ligatures`), which apply at once.
+- **Cursor** page (`[cursor]`): a block, a bar or an underline, and optional
+  blinking, which stays on while you type.
+- **Opacity** (`window.opacity`, 30 to 100 percent) makes the window background
+  see-through while the text stays solid. It needs a compositor with
+  transparency support; the page says when there is none.
+- **Scrollback** (Terminal page) and a **Window** page: title, which changes at
+  once, and the width and height the window opens with.
+- **Keys** page: click a shortcut and press the new keys. A chord another
   command already uses is refused, `Backspace` removes a shortcut, and
   **Reset all** restores the defaults. Changes work at once and are saved to
   `[keys]`.
-- Settings pages that are longer than the window scroll with the wheel, and the
-  keyboard keeps the selected row in view.
-- A **Colors** page in the settings window: a live preview of terminal output,
-  seven presets (Default, Dracula, Nord, Tokyo Night, Gruvbox Dark, Solarized
-  Dark, Light) and the text, background, cursor and selection colors, typed as
-  `#rrggbb`. Changes reach the terminal at once and are saved to `[theme]`.
 
 ## [0.9.0] - 2026-12-08
 

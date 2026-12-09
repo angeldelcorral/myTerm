@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::config::Config;
+use crate::config::{Config, CursorShape};
 use crate::keymap::{Chord, Command, KeyBinding, Keymap};
 use crate::palette::{normalize_hex, preset_of, ThemeKey, PRESETS};
 use crate::themes::Theme;
@@ -28,6 +28,13 @@ pub enum Change {
     BashTheme(String),
     PoshTheme(String),
     UpdateCheck(bool),
+    CursorShape(CursorShape),
+    CursorBlink(bool),
+    /// Line height in percent of the font size (130 means 1.3).
+    LineHeight(u32),
+    Ligatures(bool),
+    /// Window background opacity in percent.
+    Opacity(u32),
     /// A shortcut for `command`, or none (`None`) so it has no shortcut.
     Shortcut {
         command: Command,
@@ -88,6 +95,11 @@ enum Field {
     WindowTitle,
     Shortcut(Command),
     ResetShortcuts,
+    CursorShape,
+    CursorBlink,
+    LineHeight,
+    Ligatures,
+    Opacity,
 }
 
 /// What each row looks like and how it reacts.
@@ -127,7 +139,9 @@ struct Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Terminal,
+    Text,
     Colors,
+    Cursor,
     Window,
     Keys,
     ShellThemes,
@@ -137,9 +151,11 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 9] = [
         Page::Terminal,
+        Page::Text,
         Page::Colors,
+        Page::Cursor,
         Page::Window,
         Page::Keys,
         Page::ShellThemes,
@@ -150,7 +166,9 @@ impl Page {
     pub fn label(self) -> &'static str {
         match self {
             Page::Terminal => "Terminal",
+            Page::Text => "Text",
             Page::Colors => "Colors",
+            Page::Cursor => "Cursor",
             Page::Window => "Window",
             Page::Keys => "Keys",
             Page::ShellThemes => "Shell themes",
@@ -211,13 +229,16 @@ pub struct RowView {
 impl Field {
     fn page(self) -> Page {
         match self {
-            Field::Shell
-            | Field::FontFamily
+            Field::Shell | Field::DefaultTerminal | Field::Scrollback => Page::Terminal,
+            Field::FontFamily
             | Field::FontSize
             | Field::FontStyle
-            | Field::DefaultTerminal
-            | Field::Scrollback => Page::Terminal,
-            Field::WindowWidth | Field::WindowHeight | Field::WindowTitle => Page::Window,
+            | Field::LineHeight
+            | Field::Ligatures => Page::Text,
+            Field::CursorShape | Field::CursorBlink => Page::Cursor,
+            Field::WindowWidth | Field::WindowHeight | Field::WindowTitle | Field::Opacity => {
+                Page::Window
+            }
             Field::Shortcut(_) | Field::ResetShortcuts => Page::Keys,
             Field::ZshTheme | Field::BashTheme | Field::PoshTheme => Page::ShellThemes,
             Field::BackgroundCheck | Field::CheckNow => Page::Updates,
@@ -234,9 +255,14 @@ impl Field {
             Field::FontStyle => 3,
             Field::DefaultTerminal => 4,
             Field::Scrollback => 5,
+            Field::LineHeight => 6,
+            Field::Ligatures => 7,
+            Field::CursorShape => 8,
+            Field::CursorBlink => 9,
             Field::WindowTitle => 40,
             Field::WindowWidth => 41,
             Field::WindowHeight => 42,
+            Field::Opacity => 43,
             Field::ResetShortcuts => 49,
             Field::Shortcut(command) => {
                 50 + Command::ALL.iter().position(|c| *c == command).unwrap_or(0)
@@ -308,6 +334,19 @@ fn preset_kind(theme: &crate::config::ThemeConfig) -> Kind {
         options.len() - 1
     });
     Kind::Choice { options, at }
+}
+
+fn shape_label(shape: CursorShape) -> &'static str {
+    match shape {
+        CursorShape::Block => "Block",
+        CursorShape::Bar => "Bar",
+        CursorShape::Underline => "Underline",
+    }
+}
+
+/// `ratio` as a whole percent within `min..=max` (1.3 is 130).
+fn percent(ratio: f32, min: u32, max: u32) -> u32 {
+    ((ratio * 100.0).round().max(0.0) as u32).clamp(min, max)
 }
 
 fn theme_options(themes: &[Theme]) -> Vec<(String, String)> {
@@ -421,6 +460,49 @@ impl SettingsScreen {
                     min: 200,
                     max: 4320,
                     unit: "px",
+                },
+            },
+            Row {
+                field: Field::LineHeight,
+                label: "Line height",
+                kind: Kind::Count {
+                    value: percent(config.font.line_height, 100, 200),
+                    step: 5,
+                    min: 100,
+                    max: 200,
+                    unit: "%",
+                },
+            },
+            Row {
+                field: Field::Ligatures,
+                label: "Ligatures",
+                kind: Kind::Toggle(config.font.ligatures),
+            },
+            Row {
+                field: Field::CursorShape,
+                label: "Shape",
+                kind: choice(
+                    CursorShape::ALL
+                        .iter()
+                        .map(|s| (shape_label(*s).to_string(), s.name().to_string()))
+                        .collect(),
+                    config.cursor.shape.name(),
+                ),
+            },
+            Row {
+                field: Field::CursorBlink,
+                label: "Blink",
+                kind: Kind::Toggle(config.cursor.blink),
+            },
+            Row {
+                field: Field::Opacity,
+                label: "Opacity",
+                kind: Kind::Count {
+                    value: percent(config.window.opacity, 30, 100),
+                    step: 5,
+                    min: 30,
+                    max: 100,
+                    unit: "%",
                 },
             },
             Row {
@@ -818,6 +900,12 @@ impl SettingsScreen {
                     Field::Shell => Change::Shell(value),
                     Field::ZshTheme => Change::ZshTheme(value),
                     Field::BashTheme => Change::BashTheme(value),
+                    Field::CursorShape => Change::CursorShape(
+                        CursorShape::ALL
+                            .into_iter()
+                            .find(|s| s.name() == value)
+                            .unwrap_or_default(),
+                    ),
                     _ => Change::PoshTheme(value),
                 })
             }
@@ -837,6 +925,8 @@ impl SettingsScreen {
                 SettingsAction::Save(match field {
                     Field::Scrollback => Change::Scrollback(moved),
                     Field::WindowWidth => Change::WindowWidth(moved),
+                    Field::LineHeight => Change::LineHeight(moved),
+                    Field::Opacity => Change::Opacity(moved),
                     _ => Change::WindowHeight(moved),
                 })
             }
@@ -849,6 +939,8 @@ impl SettingsScreen {
                 SettingsAction::Save(match field {
                     Field::FontStyle => Change::FontBold(*on),
                     Field::DefaultTerminal => Change::DefaultTerminal(*on),
+                    Field::CursorBlink => Change::CursorBlink(*on),
+                    Field::Ligatures => Change::Ligatures(*on),
                     _ => Change::UpdateCheck(*on),
                 })
             }
@@ -1001,7 +1093,7 @@ mod tests {
             s.press(SettingsKey::Char(c));
         }
         assert!(matches!(
-            &s.rows_on(Page::Terminal)[1].control,
+            &s.rows_on(Page::Text)[0].control,
             Control::Text { text, editing: true } if text == "Fira Code"
         ));
         assert_eq!(
@@ -1096,15 +1188,13 @@ mod tests {
         };
         assert_eq!(
             labels(Page::Terminal),
-            [
-                "Shell",
-                "Font",
-                "Font size",
-                "Bold text",
-                "Default terminal",
-                "Scrollback"
-            ]
+            ["Shell", "Default terminal", "Scrollback"]
         );
+        assert_eq!(
+            labels(Page::Text),
+            ["Font", "Font size", "Bold text", "Line height", "Ligatures"]
+        );
+        assert_eq!(labels(Page::Cursor), ["Shape", "Blink"]);
         assert_eq!(
             labels(Page::Colors),
             [
@@ -1116,7 +1206,10 @@ mod tests {
                 "Selection text"
             ]
         );
-        assert_eq!(labels(Page::Window), ["Title", "Width", "Height"]);
+        assert_eq!(
+            labels(Page::Window),
+            ["Title", "Width", "Height", "Opacity"]
+        );
         let keys = labels(Page::Keys);
         assert_eq!(keys.len(), 1 + Command::ALL.len());
         assert_eq!(&keys[..3], ["Shortcuts", "New tab", "Close pane"]);
@@ -1130,24 +1223,24 @@ mod tests {
         );
         assert!(labels(Page::About).is_empty());
         let total: usize = Page::ALL.iter().map(|p| screen.rows_on(*p).len()).sum();
-        assert_eq!(total, 43);
+        assert_eq!(total, 48);
     }
 
     #[test]
     fn adjusting_and_activating_a_row_by_index_saves_like_the_keys_do() {
         let mut screen = screen();
-        let bold = screen.rows_on(Page::Terminal)[3].index;
+        let bold = screen.rows_on(Page::Text)[2].index;
         assert_eq!(
             screen.activate_row(bold),
             SettingsAction::Save(Change::FontBold(true))
         );
-        let size = screen.rows_on(Page::Terminal)[2].index;
+        let size = screen.rows_on(Page::Text)[1].index;
         assert_eq!(
             screen.adjust_row(size, -1),
             SettingsAction::Save(Change::FontSize(13.0))
         );
-        assert!(screen.rows_on(Page::Terminal)[2].selected);
-        let font = screen.rows_on(Page::Terminal)[1].index;
+        assert!(screen.rows_on(Page::Text)[1].selected);
+        let font = screen.rows_on(Page::Text)[0].index;
         assert_eq!(screen.activate_row(font), SettingsAction::None);
         assert!(screen.is_editing(), "a text row starts editing");
         assert_eq!(
@@ -1429,6 +1522,94 @@ mod tests {
         );
         let (_, keys, custom, _) = shortcut_row(&s, "Paste");
         assert_eq!((keys.as_str(), custom), ("Ctrl+Shift+V", false));
+    }
+
+    fn row_of(s: &SettingsScreen, page: Page, label: &str) -> RowView {
+        s.rows_on(page)
+            .into_iter()
+            .find(|r| r.label == label)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_cursor_shape_cycles_through_the_three_shapes_and_blink_toggles() {
+        let mut s = screen();
+        let shape = row_of(&s, Page::Cursor, "Shape");
+        assert!(matches!(&shape.control, Control::Choice { label, count: 3 } if label == "Block"));
+        assert_eq!(
+            s.adjust_row(shape.index, 1),
+            SettingsAction::Save(Change::CursorShape(CursorShape::Bar))
+        );
+        assert_eq!(
+            s.adjust_row(shape.index, 1),
+            SettingsAction::Save(Change::CursorShape(CursorShape::Underline))
+        );
+        assert_eq!(
+            s.adjust_row(shape.index, 1),
+            SettingsAction::Save(Change::CursorShape(CursorShape::Block)),
+            "it wraps around"
+        );
+        let blink = row_of(&s, Page::Cursor, "Blink");
+        assert_eq!(blink.control, Control::Toggle(false));
+        assert_eq!(
+            s.activate_row(blink.index),
+            SettingsAction::Save(Change::CursorBlink(true))
+        );
+    }
+
+    #[test]
+    fn line_height_moves_by_five_percent_in_range_and_ligatures_toggle() {
+        let mut s = screen();
+        let (index, start) = count_of(&s, Page::Text, "Line height");
+        assert_eq!(start, 130, "the default of 1.3");
+        assert_eq!(
+            s.adjust_row(index, 1),
+            SettingsAction::Save(Change::LineHeight(135))
+        );
+        for _ in 0..50 {
+            s.adjust_row(index, -1);
+        }
+        assert_eq!(count_of(&s, Page::Text, "Line height").1, 100);
+        for _ in 0..50 {
+            s.adjust_row(index, 1);
+        }
+        assert_eq!(count_of(&s, Page::Text, "Line height").1, 200);
+        let ligatures = row_of(&s, Page::Text, "Ligatures");
+        assert_eq!(ligatures.control, Control::Toggle(true), "on by default");
+        assert_eq!(
+            s.activate_row(ligatures.index),
+            SettingsAction::Save(Change::Ligatures(false))
+        );
+    }
+
+    #[test]
+    fn opacity_moves_by_five_percent_between_thirty_and_a_hundred() {
+        let mut s = screen();
+        let (index, start) = count_of(&s, Page::Window, "Opacity");
+        assert_eq!(start, 100);
+        assert_eq!(
+            s.adjust_row(index, -1),
+            SettingsAction::Save(Change::Opacity(95))
+        );
+        for _ in 0..50 {
+            s.adjust_row(index, -1);
+        }
+        assert_eq!(count_of(&s, Page::Window, "Opacity").1, 30);
+        s.adjust_row(index, 1);
+        for _ in 0..50 {
+            s.adjust_row(index, 1);
+        }
+        assert_eq!(count_of(&s, Page::Window, "Opacity").1, 100);
+    }
+
+    #[test]
+    fn settings_written_by_hand_outside_the_range_start_inside_it() {
+        let mut config = Config::default();
+        config.font.line_height = 9.0;
+        config.window.opacity = 0.0;
+        let s = SettingsScreen::new(&config, &[], &Themes::default(), "1", "c.toml");
+        assert_eq!(count_of(&s, Page::Text, "Line height").1, 200);
+        assert_eq!(count_of(&s, Page::Window, "Opacity").1, 30);
     }
 
     #[test]

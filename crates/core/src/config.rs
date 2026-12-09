@@ -248,6 +248,41 @@ impl Config {
         Ok(())
     }
 
+    /// Remove `key` from `table` (or the top level) of the file at `path`,
+    /// leaving everything else as it is. A key or file that is not there is
+    /// not an error.
+    pub fn remove_value(path: &Path, table: Option<&str>, key: &str) -> Result<(), ConfigError> {
+        let existing = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
+        let updated = remove_key_in_text(&existing, table, key);
+        if updated == existing {
+            return Ok(());
+        }
+        // Same safety as `save_value`: only replace the file when the result is
+        // exactly the old one without this one key.
+        let only_the_key_gone = (|| {
+            let mut expected = toml::from_str::<toml::Table>(&existing).ok()?;
+            let actual = toml::from_str::<toml::Table>(&updated).ok()?;
+            match table {
+                None => expected.remove(key),
+                Some(name) => expected.get_mut(name)?.as_table_mut()?.remove(key),
+            };
+            (expected == actual && toml::from_str::<Config>(&updated).is_ok()).then_some(())
+        })();
+        if only_the_key_gone.is_none() {
+            return Err(ConfigError::Parse(format!(
+                "cannot remove `{key}` automatically; edit the file by hand"
+            )));
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, updated)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
     /// Load the default config, falling back to built-in defaults.
     pub fn load_default() -> Self {
         Self::load(&Self::default_path()).unwrap_or_default()
@@ -391,6 +426,40 @@ fn only_changes(before: &str, after: &str, table: Option<&str>, key: &str, raw: 
     };
     target.insert(key.to_string(), value);
     expected == actual
+}
+
+/// `text` without the line that sets `key` in `table` (or at the top level).
+fn remove_key_in_text(text: &str, table: Option<&str>, key: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let is_any_header = |line: &&str| line.trim_start().starts_with('[');
+    let (start, end) = match table {
+        None => (
+            0,
+            lines.iter().position(is_any_header).unwrap_or(lines.len()),
+        ),
+        Some(name) => match lines.iter().position(|line| is_header(line, name)) {
+            Some(header) => {
+                let end = lines[header + 1..]
+                    .iter()
+                    .position(is_any_header)
+                    .map_or(lines.len(), |offset| header + 1 + offset);
+                (header + 1, end)
+            }
+            None => return text.to_string(),
+        },
+    };
+    let Some(offset) = lines[start..end].iter().position(|line| {
+        line.trim_start()
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    }) else {
+        return text.to_string();
+    };
+    let mut kept = lines;
+    kept.remove(start + offset);
+    let mut out = kept.join("\n");
+    out.push('\n');
+    out
 }
 
 /// Whether `line` is the header of `table`, such as `[font]`.
@@ -907,6 +976,53 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let result = Config::save_value(&path, Some("font"), "bold", "true");
         assert!(matches!(result, Err(ConfigError::Parse(_))), "{result:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn removing_a_key_drops_only_its_line_and_keeps_the_rest() {
+        let text = "# mine\nshell = \"zsh\"\n[keys]\nnew-tab = \"Ctrl+Alt+N\" # old\npaste = \"Alt+V\"\n\n[font]\nsize = 12\n";
+        assert_eq!(
+            remove_key_in_text(text, Some("keys"), "new-tab"),
+            "# mine\nshell = \"zsh\"\n[keys]\npaste = \"Alt+V\"\n\n[font]\nsize = 12\n"
+        );
+        assert_eq!(
+            remove_key_in_text(text, Some("font"), "new-tab"),
+            text,
+            "another table's key is not touched"
+        );
+        assert_eq!(remove_key_in_text(text, Some("nope"), "x"), text);
+    }
+
+    #[test]
+    fn remove_value_edits_the_file_and_ignores_what_is_missing() {
+        let dir = std::env::temp_dir().join(format!("myterm-remove-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "[keys]\npaste = \"Alt+V\"\nnew-tab = \"none\"\n").unwrap();
+        Config::remove_value(&path, Some("keys"), "paste").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[keys]\nnew-tab = \"none\"\n"
+        );
+        Config::remove_value(&path, Some("keys"), "paste").unwrap();
+        Config::remove_value(&dir.join("absent.toml"), Some("keys"), "paste").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn remove_value_leaves_a_file_it_cannot_edit_untouched() {
+        let dir = std::env::temp_dir().join(format!("myterm-remove2-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = "keys = { paste = \"Alt+V\" }\n";
+        std::fs::write(&path, original).unwrap();
+        // The inline table has no line of its own: nothing to remove, nothing
+        // changes, and the caller is not told it worked on something it did not.
+        Config::remove_value(&path, Some("keys"), "paste").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -7,13 +7,13 @@
 
 use std::sync::Arc;
 
-use crate::canvas::{Canvas, Fill, Label, Rgb, LINE};
+use crate::canvas::{Canvas, Clip, Fill, Label, Rgb, LINE};
 use crate::icon;
 use crate::renderer::{contrast_text, mix};
 use myterm_core::palette::parse_hex;
 use myterm_core::settings::{Control, Page, RowView, SettingsAction, SettingsKey, SettingsScreen};
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, OwnedDisplayHandle};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
@@ -35,6 +35,8 @@ const ROW_GAP: f32 = 8.0;
 const MARGIN: f32 = 32.0;
 const INNER: f32 = 16.0;
 const PREVIEW_HEIGHT: f32 = 112.0;
+/// Top of the first row, under the page title.
+const CONTENT_TOP: f32 = 80.0;
 
 /// Text width: `(text, size, bold, monospace)` in, logical pixels out.
 type Measure<'a> = &'a mut dyn FnMut(&str, f32, bool, bool) -> f32;
@@ -57,6 +59,8 @@ pub struct Zone {
     pub width: f32,
     pub height: f32,
     pub hit: Hit,
+    /// Inside the scrolling area: only clickable where it is not clipped.
+    pub scrolls: bool,
 }
 
 impl Zone {
@@ -72,6 +76,12 @@ pub struct Frame {
     pub labels: Vec<Label>,
     /// Later zones sit on top of earlier ones.
     pub zones: Vec<Zone>,
+    /// Where the scrolling items are clipped.
+    pub clip: Option<Clip>,
+    /// The scroll offset used, after limiting it to the content.
+    pub scroll: f32,
+    /// New items are part of the scrolling area.
+    scrolling: bool,
 }
 
 impl Frame {
@@ -82,6 +92,7 @@ impl Frame {
             width,
             height,
             color,
+            scrolls: self.scrolling,
         });
     }
 
@@ -94,6 +105,7 @@ impl Frame {
             color,
             bold,
             mono: false,
+            scrolls: self.scrolling,
         });
     }
 
@@ -111,15 +123,22 @@ impl Frame {
             width,
             height,
             hit,
+            scrolls: self.scrolling,
         });
     }
 
     /// The topmost zone under `point`.
     pub fn hit_at(&self, point: (f32, f32)) -> Option<Hit> {
+        let visible = |zone: &Zone| {
+            !zone.scrolls
+                || self
+                    .clip
+                    .is_none_or(|clip| point.1 >= clip.top && point.1 < clip.bottom)
+        };
         self.zones
             .iter()
             .rev()
-            .find(|zone| zone.contains(point))
+            .find(|zone| zone.contains(point) && visible(zone))
             .map(|zone| zone.hit)
     }
 }
@@ -137,6 +156,8 @@ pub fn build(
     page: Page,
     hover: Option<Hit>,
     size: (f32, f32),
+    scroll: f32,
+    follow: Option<usize>,
     measure: Measure<'_>,
 ) -> Frame {
     let (width, height) = size;
@@ -193,14 +214,55 @@ pub fn build(
         frame.label(&path, left, 184.0, 14.0, TEXT, false);
     }
 
-    let mut first = 80.0;
+    // The rows scroll under the page title, clipped above the notice.
+    let clip = Clip {
+        top: CONTENT_TOP - 8.0,
+        bottom: height - 44.0,
+    };
+    let rows = screen.rows_on(page);
+    let mut first = CONTENT_TOP;
     if page == Page::Colors {
-        preview(&mut frame, screen, (left, first, card_width), measure);
         first += PREVIEW_HEIGHT + 16.0;
     }
-    for (i, row) in screen.rows_on(page).iter().enumerate() {
-        let top = first + i as f32 * (ROW_HEIGHT + ROW_GAP);
+    let row_top = |i: usize| first + i as f32 * (ROW_HEIGHT + ROW_GAP);
+    let end = rows
+        .len()
+        .checked_sub(1)
+        .map_or(first, |last| row_top(last) + ROW_HEIGHT);
+    let max_scroll = (end + 8.0 - clip.bottom).max(0.0);
+    let mut scroll = scroll.clamp(0.0, max_scroll);
+    // Bring the followed row fully into view.
+    if let Some(at) = follow.and_then(|index| rows.iter().position(|r| r.index == index)) {
+        let (top, bottom) = (row_top(at), row_top(at) + ROW_HEIGHT);
+        if top - scroll < clip.top + 8.0 {
+            scroll = top - clip.top - 8.0;
+        } else if bottom - scroll > clip.bottom - 8.0 {
+            scroll = bottom - clip.bottom + 8.0;
+        }
+        scroll = scroll.clamp(0.0, max_scroll);
+    }
+    frame.clip = Some(clip);
+    frame.scroll = scroll;
+    frame.scrolling = true;
+    if page == Page::Colors {
+        preview(
+            &mut frame,
+            screen,
+            (left, CONTENT_TOP - scroll, card_width),
+            measure,
+        );
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let top = row_top(i) - scroll;
         row_card(&mut frame, row, hover, (left, top, card_width), measure);
+    }
+    frame.scrolling = false;
+    if max_scroll > 0.0 {
+        // A thin thumb at the right edge: where the view sits in the content.
+        let track = clip.bottom - clip.top;
+        let thumb = (track * track / (track + max_scroll)).max(24.0);
+        let at = clip.top + (track - thumb) * scroll / max_scroll;
+        frame.fill(width - 8.0, at, 4.0, thumb, OFF);
     }
 
     let notice = screen.notice();
@@ -492,6 +554,9 @@ pub struct SettingsWindow {
     hover: Option<Hit>,
     pointer: (f32, f32),
     frame: Frame,
+    scroll: f32,
+    /// A row to bring into view on the next frame, after a key moved to it.
+    follow: Option<usize>,
 }
 
 impl SettingsWindow {
@@ -518,6 +583,8 @@ impl SettingsWindow {
             hover: None,
             pointer: (-1.0, -1.0),
             frame: Frame::default(),
+            scroll: 0.0,
+            follow: None,
         };
         this.select_first_row();
         this.window.request_redraw();
@@ -549,6 +616,7 @@ impl SettingsWindow {
             return;
         }
         self.page = page;
+        self.scroll = 0.0;
         self.select_first_row();
     }
 
@@ -567,6 +635,7 @@ impl SettingsWindow {
         let at = rows.iter().position(|r| r.selected).unwrap_or(0) as isize;
         let next = (at + by).rem_euclid(rows.len() as isize) as usize;
         self.screen.select(rows[next].index);
+        self.follow = Some(rows[next].index);
     }
 
     fn selected_row(&self) -> Option<usize> {
@@ -663,6 +732,17 @@ impl SettingsWindow {
                 button: MouseButton::Left,
                 ..
             } => self.click(),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y * 48.0,
+                    MouseScrollDelta::PixelDelta(p) => {
+                        p.y as f32 / self.window.scale_factor() as f32
+                    }
+                };
+                self.scroll -= lines;
+                self.hover = self.frame.hit_at(self.pointer);
+                Outcome::None
+            }
             WindowEvent::KeyboardInput { event, .. } => self.key(event),
             WindowEvent::RedrawRequested => {
                 self.redraw();
@@ -682,9 +762,19 @@ impl SettingsWindow {
             self.page,
             self.hover,
             size,
+            self.scroll,
+            self.follow.take(),
             &mut |text, px, bold, mono| canvas.text_width(text, px, bold, mono),
         );
-        if self.canvas.render(BACKGROUND, &frame.fills, &frame.labels) {
+        self.scroll = frame.scroll;
+        let clip = frame.clip.unwrap_or(Clip {
+            top: 0.0,
+            bottom: size.1,
+        });
+        if self
+            .canvas
+            .render(BACKGROUND, &frame.fills, &frame.labels, clip)
+        {
             self.window.request_redraw();
         }
         self.frame = frame;
@@ -713,9 +803,15 @@ mod tests {
     }
 
     fn frame(page: Page, size: (f32, f32)) -> Frame {
-        build(&screen(), page, None, size, &mut |text, px, _, _| {
-            text.chars().count() as f32 * px * 0.5
-        })
+        build(
+            &screen(),
+            page,
+            None,
+            size,
+            0.0,
+            None,
+            &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
+        )
     }
 
     #[test]
@@ -817,6 +913,86 @@ mod tests {
                 "a row runs under the notice"
             );
         }
+    }
+
+    fn scrolled(page: Page, size: (f32, f32), scroll: f32, follow: Option<usize>) -> Frame {
+        build(
+            &screen(),
+            page,
+            None,
+            size,
+            scroll,
+            follow,
+            &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
+        )
+    }
+
+    fn first_card_top(f: &Frame) -> f32 {
+        f.fills
+            .iter()
+            .find(|fill| fill.scrolls && fill.height == ROW_HEIGHT)
+            .map(|fill| fill.top)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_page_taller_than_the_window_scrolls_and_stops_at_its_ends() {
+        let size = (880.0, 420.0);
+        let at_top = scrolled(Page::Colors, size, 0.0, None);
+        assert_eq!(at_top.scroll, 0.0);
+        let moved = scrolled(Page::Colors, size, 60.0, None);
+        assert_eq!(moved.scroll, 60.0);
+        assert_eq!(first_card_top(&at_top) - first_card_top(&moved), 60.0);
+        let past_the_end = scrolled(Page::Colors, size, 10_000.0, None);
+        assert!(past_the_end.scroll > 60.0 && past_the_end.scroll < 10_000.0);
+        assert_eq!(scrolled(Page::Colors, size, -50.0, None).scroll, 0.0);
+        // A page that fits never scrolls.
+        assert_eq!(
+            scrolled(Page::Updates, (880.0, 680.0), 500.0, None).scroll,
+            0.0
+        );
+    }
+
+    #[test]
+    fn scrolled_out_rows_cannot_be_clicked_through_the_header_or_the_notice() {
+        let size = (880.0, 420.0);
+        let f = scrolled(Page::Colors, size, 0.0, None);
+        let clip = f.clip.unwrap();
+        let last = f
+            .zones
+            .iter()
+            .rfind(|z| matches!(z.hit, Hit::Row(_)))
+            .unwrap();
+        assert!(last.top > clip.bottom, "the last row starts below the view");
+        let x = last.left + 20.0;
+        assert_eq!(f.hit_at((x, last.top + 10.0)), None);
+        // Scrolled to the end, the same row is under the pointer.
+        let end = scrolled(Page::Colors, size, 10_000.0, None);
+        let last = end
+            .zones
+            .iter()
+            .rfind(|z| matches!(z.hit, Hit::Row(_)))
+            .unwrap();
+        assert_eq!(
+            end.hit_at((x, last.top + 10.0)),
+            Some(last.hit),
+            "the last row is reachable"
+        );
+    }
+
+    #[test]
+    fn following_a_row_scrolls_just_enough_to_show_it() {
+        let size = (880.0, 420.0);
+        let rows = screen().rows_on(Page::Colors);
+        let last = rows.last().unwrap().index;
+        let f = scrolled(Page::Colors, size, 0.0, Some(last));
+        assert!(f.scroll > 0.0);
+        let clip = f.clip.unwrap();
+        let zone = f.zones.iter().find(|z| z.hit == Hit::Row(last)).unwrap();
+        assert!(zone.top + zone.height <= clip.bottom && zone.top >= clip.top);
+        // Already visible: no movement.
+        let first = rows[0].index;
+        assert_eq!(scrolled(Page::Colors, size, 0.0, Some(first)).scroll, 0.0);
     }
 
     #[test]

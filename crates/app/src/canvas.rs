@@ -33,6 +33,15 @@ pub struct Fill {
     pub width: f32,
     pub height: f32,
     pub color: Rgb,
+    /// Drawn inside the scrolling area only: clipped to it.
+    pub scrolls: bool,
+}
+
+/// The vertical band, in logical pixels, that scrolling items are clipped to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clip {
+    pub top: f32,
+    pub bottom: f32,
 }
 
 /// One line of text, in logical pixels. `top` is the top of the line box.
@@ -47,6 +56,8 @@ pub struct Label {
     pub bold: bool,
     /// Monospace, for text that shows terminal output.
     pub mono: bool,
+    /// Drawn inside the scrolling area only: clipped to it.
+    pub scrolls: bool,
 }
 
 /// Line box height as a multiple of the font size.
@@ -64,6 +75,8 @@ pub struct Canvas {
     viewport: Viewport,
     text_renderer: TextRenderer,
     quads: Quads,
+    /// The same, for what the scrolling area clips.
+    clipped_quads: Quads,
     failed_frames: u8,
 }
 
@@ -103,6 +116,7 @@ impl Canvas {
         let text_renderer =
             TextRenderer::new(&mut atlas, &device, MultisampleState::default(), None);
         let quads = Quads::new(&device, config.format);
+        let clipped_quads = Quads::new(&device, config.format);
 
         Ok(Self {
             surface,
@@ -116,6 +130,7 @@ impl Canvas {
             viewport,
             text_renderer,
             quads,
+            clipped_quads,
             failed_frames: 0,
         })
     }
@@ -180,7 +195,13 @@ impl Canvas {
 
     /// Paint one frame. Returns `true` when another redraw is needed because
     /// the surface had to be recreated.
-    pub fn render(&mut self, background: Rgb, fills: &[Fill], labels: &[Label]) -> bool {
+    pub fn render(
+        &mut self,
+        background: Rgb,
+        fills: &[Fill],
+        labels: &[Label],
+        clip: Clip,
+    ) -> bool {
         let status = self.surface.get_current_texture();
         let action = recovery(&status);
         let frame = match status {
@@ -224,6 +245,11 @@ impl Canvas {
             right: self.config.width as i32,
             bottom: self.config.height as i32,
         };
+        let clipped_bounds = TextBounds {
+            top: (clip.top * scale) as i32,
+            bottom: (clip.bottom * scale) as i32,
+            ..bounds
+        };
         let areas: Vec<TextArea<'_>> = buffers
             .iter()
             .zip(labels)
@@ -232,7 +258,11 @@ impl Canvas {
                 left: label.left * scale,
                 top: label.top * scale,
                 scale: 1.0,
-                bounds,
+                bounds: if label.scrolls {
+                    clipped_bounds
+                } else {
+                    bounds
+                },
                 default_color: GpuColor::rgb(label.color.0, label.color.1, label.color.2),
                 custom_glyphs: &[],
             })
@@ -261,21 +291,25 @@ impl Canvas {
         } else {
             |v: u8| v as f64 / 255.0
         };
-        let rects: Vec<QuadRect> = fills
-            .iter()
-            .map(|fill| QuadRect {
-                left: fill.left * scale,
-                top: fill.top * scale,
-                width: fill.width * scale,
-                height: fill.height * scale,
-                color: [
-                    linear(fill.color.0) as f32,
-                    linear(fill.color.1) as f32,
-                    linear(fill.color.2) as f32,
-                ],
-            })
-            .collect();
-        self.quads.prepare(&self.queue, &rects, (width, height));
+        let to_rect = |fill: &Fill| QuadRect {
+            left: fill.left * scale,
+            top: fill.top * scale,
+            width: fill.width * scale,
+            height: fill.height * scale,
+            color: [
+                linear(fill.color.0) as f32,
+                linear(fill.color.1) as f32,
+                linear(fill.color.2) as f32,
+            ],
+        };
+        let fixed: Vec<QuadRect> = fills.iter().filter(|f| !f.scrolls).map(to_rect).collect();
+        let scrolled: Vec<QuadRect> = fills.iter().filter(|f| f.scrolls).map(to_rect).collect();
+        self.quads.prepare(&self.queue, &fixed, (width, height));
+        self.clipped_quads
+            .prepare(&self.queue, &scrolled, (width, height));
+        let scissor_top = ((clip.top * scale).round().max(0.0) as u32).min(self.config.height);
+        let scissor_height = (((clip.bottom - clip.top) * scale).round().max(0.0) as u32)
+            .min(self.config.height - scissor_top);
 
         let clear = wgpu::Color {
             r: linear(background.0),
@@ -301,6 +335,11 @@ impl Canvas {
                 multiview_mask: None,
             });
             self.quads.draw(&mut pass);
+            if scissor_height > 0 {
+                pass.set_scissor_rect(0, scissor_top, self.config.width, scissor_height);
+                self.clipped_quads.draw(&mut pass);
+                pass.set_scissor_rect(0, 0, self.config.width, self.config.height);
+            }
             if let Err(err) = self
                 .text_renderer
                 .render(&self.atlas, &self.viewport, &mut pass)

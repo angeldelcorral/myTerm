@@ -6,7 +6,12 @@
 use std::cell::{Cell, RefCell};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use crate::renderer::ScrollBar;
+
+/// How long the scroll bar stays after the wheel stops.
+pub const BAR_SHOWN: Duration = Duration::from_millis(1200);
 use myterm_core::modes::TermModes;
 use myterm_core::mouse::MouseModes;
 use myterm_core::selection::Point;
@@ -54,6 +59,8 @@ pub struct Terminal {
     parser: Arc<Mutex<VtParser>>,
     /// How far the pane is scrolled back into its history.
     view: RefCell<ScrollView>,
+    /// When the wheel last scrolled this pane's history.
+    wheel_at: Cell<Option<Instant>>,
     selection: Cell<Option<Selection>>,
     /// Whether the alternate screen was shown when last looked at.
     was_alt: Cell<bool>,
@@ -97,6 +104,7 @@ impl Terminal {
             pty,
             parser,
             view: RefCell::new(ScrollView::default()),
+            wheel_at: Cell::new(None),
             selection: Cell::new(None),
             was_alt: Cell::new(false),
         })
@@ -161,7 +169,7 @@ impl Terminal {
     /// Copy what the pane shows, for rendering: the live screen, or the history
     /// when scrolled back, with the selection drawn reversed. Only the visible
     /// rows are copied: cloning the whole history cost over 10 ms per frame.
-    pub fn snapshot(&self) -> (Grid, Option<(usize, usize)>) {
+    pub fn snapshot(&self) -> (Grid, Option<(usize, usize)>, Option<ScrollBar>) {
         let parser = self.lock();
         let grid = parser.grid();
         let mut view = self.view.borrow_mut();
@@ -173,7 +181,14 @@ impl Terminal {
         view.sync(grid);
         let (shown, cursor) = grid.view_selected(view.offset(), self.selection.get().as_ref());
         let cursor = cursor.filter(|_| parser.modes().cursor_visible);
-        (shown, cursor)
+        // A full-screen program has no history to scroll.
+        let bar = (!grid.is_alt() && grid.scrollback_len() > 0 && self.bar_visible()).then(|| {
+            ScrollBar {
+                history: grid.scrollback_len(),
+                offset: view.offset(),
+            }
+        });
+        (shown, cursor, bar)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VtParser> {
@@ -197,8 +212,16 @@ impl Terminal {
         self.lock().mouse_modes()
     }
 
+    /// The scroll bar shows from a turn of the wheel until [`BAR_SHOWN`] passes.
+    fn bar_visible(&self) -> bool {
+        self.wheel_at
+            .get()
+            .is_some_and(|at| at.elapsed() < BAR_SHOWN)
+    }
+
     /// Scroll the history: positive `lines` go towards older output.
     pub fn scroll_lines(&self, lines: i32) {
+        self.wheel_at.set(Some(Instant::now()));
         let parser = self.lock();
         let mut view = self.view.borrow_mut();
         let amount = lines.unsigned_abs() as usize;

@@ -593,6 +593,13 @@ impl SettingsScreen {
         self
     }
 
+    /// Drop the "Opacity" row, for a system that cannot draw a see-through
+    /// window: a control that does nothing is worse than none.
+    pub fn without_opacity(mut self) -> Self {
+        self.rows.retain(|row| row.field != Field::Opacity);
+        self
+    }
+
     /// Whether a text row is being typed into or a shortcut is waiting for its
     /// keys, so the window must not use keys as commands.
     pub fn is_busy(&self) -> bool {
@@ -1705,6 +1712,21 @@ mod tests {
             s.activate_row(ligatures.index),
             SettingsAction::Save(Change::Ligatures(false))
         );
+    }
+
+    #[test]
+    fn opacity_can_be_left_out_and_the_other_window_rows_stay() {
+        let config = Config::default();
+        let screen = |without: bool| {
+            let s = SettingsScreen::new(&config, &[], &[], &Themes::default(), "1", "c");
+            let s = if without { s.without_opacity() } else { s };
+            s.rows_on(Page::Window)
+                .into_iter()
+                .map(|r| r.label)
+                .collect::<Vec<_>>()
+        };
+        assert!(screen(false).contains(&"Opacity"));
+        assert_eq!(screen(true), ["Title", "Width", "Height"]);
     }
 
     #[test]

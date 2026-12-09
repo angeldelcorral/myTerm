@@ -235,6 +235,9 @@ impl App {
         };
         self.sessions.insert(first_pane, terminal);
 
+        // Dead keys (~, ", accents) and compose sequences come from the system's
+        // input method as committed text, as in every other application.
+        window.set_ime_allowed(true);
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.welcome = !launched_with_command && Config::is_first_run(&Config::default_path());
@@ -428,6 +431,13 @@ impl App {
             &updater::current_version().to_string(),
             &Config::default_path().display().to_string(),
         );
+        if self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| !r.supports_opacity())
+        {
+            screen = screen.without_opacity();
+        }
         if default_terminal_supported() {
             screen = screen.with_default_terminal(default_terminal_is_set());
         }
@@ -1179,6 +1189,25 @@ impl App {
         }
     }
 
+    /// Text the input method finished composing, such as `~` from a dead key.
+    fn on_ime_commit(&mut self, text: &str) {
+        let covered = self.welcome
+            || self.update.is_some()
+            || self.setup.is_some()
+            || self.picker.is_some()
+            || self.help;
+        if covered || text.is_empty() {
+            return;
+        }
+        self.cursor_activity = std::time::Instant::now();
+        for pane in self.input_panes() {
+            if let Some(terminal) = self.sessions.get_mut(&pane) {
+                terminal.typed();
+                terminal.write(text.as_bytes());
+            }
+        }
+    }
+
     fn on_key(&mut self, event_loop: &ActiveEventLoop, event: &KeyEvent) {
         if event.state != ElementState::Pressed {
             return;
@@ -1387,6 +1416,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.modifiers = modifiers.state();
             }
             WindowEvent::KeyboardInput { event, .. } => self.on_key(event_loop, &event),
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => self.on_ime_commit(&text),
             WindowEvent::CursorMoved { position, .. } => {
                 self.on_cursor_moved(position.x, position.y)
             }

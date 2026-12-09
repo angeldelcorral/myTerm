@@ -886,22 +886,31 @@ mod tests {
 
     #[test]
     fn every_row_of_the_page_gets_a_card_label_and_a_zone() {
-        let f = frame(Page::Terminal, (760.0, 520.0));
-        for label in ["Shell", "Font", "Font size", "Bold text", "Scrollback"] {
-            assert!(f.labels.iter().any(|l| l.text == label), "{label}");
+        for (page, labels) in [
+            (Page::Terminal, &["Shell", "Scrollback"][..]),
+            (
+                Page::Text,
+                &["Font", "Font size", "Bold text", "Line height", "Ligatures"][..],
+            ),
+            (Page::Cursor, &["Shape", "Blink"][..]),
+        ] {
+            let f = frame(page, (760.0, 520.0));
+            for label in labels {
+                assert!(f.labels.iter().any(|l| l.text == *label), "{label}");
+            }
+            let rows = f
+                .zones
+                .iter()
+                .filter(|z| matches!(z.hit, Hit::Row(_)))
+                .count();
+            assert_eq!(rows, labels.len(), "{page:?}");
         }
-        let rows = f
-            .zones
-            .iter()
-            .filter(|z| matches!(z.hit, Hit::Row(_)))
-            .count();
-        assert_eq!(rows, 5);
     }
 
     #[test]
     fn arrows_beat_the_row_body_and_the_right_arrow_is_the_next_one() {
-        let f = frame(Page::Terminal, (760.0, 520.0));
-        let size_row = screen().rows_on(Page::Terminal)[2].index;
+        let f = frame(Page::Text, (760.0, 520.0));
+        let size_row = screen().rows_on(Page::Text)[1].index;
         let next = f
             .zones
             .iter()

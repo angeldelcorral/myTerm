@@ -1,5 +1,6 @@
 //! myTerm: a fast, native, cross-platform terminal emulator.
 
+mod blink;
 mod canvas;
 mod chrome;
 mod clipboard;
@@ -111,6 +112,9 @@ struct App {
     broadcast: Option<(usize, usize)>,
     /// The keyboard shortcuts: the defaults with `[keys]` applied.
     keymap: Keymap,
+    /// When a key or output last moved the cursor; a blinking cursor is on
+    /// right after it.
+    cursor_activity: std::time::Instant,
 }
 
 impl App {
@@ -155,6 +159,7 @@ impl App {
             first_dir: None,
             broadcast: None,
             keymap,
+            cursor_activity: std::time::Instant::now(),
         }
     }
 
@@ -183,14 +188,19 @@ impl App {
         };
 
         let display = event_loop.owned_display_handle();
-        let renderer =
-            match Renderer::new(Arc::clone(&window), display, &self.config.font, self.theme) {
-                Ok(renderer) => renderer,
-                Err(err) => {
-                    self.fail(event_loop, &format!("failed to initialize renderer: {err}"));
-                    return;
-                }
-            };
+        let renderer = match Renderer::new(
+            Arc::clone(&window),
+            display,
+            &self.config.font,
+            self.config.cursor.shape,
+            self.theme,
+        ) {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                self.fail(event_loop, &format!("failed to initialize renderer: {err}"));
+                return;
+            }
+        };
 
         let (cols, rows) = grid_size(
             window.inner_size(),
@@ -522,6 +532,26 @@ impl App {
                 self.rebuild_keymap();
                 return "Saved; every shortcut is back to its default.".to_string();
             }
+            Change::CursorShape(shape) => (
+                Some("cursor"),
+                "shape",
+                toml_string(shape.name()),
+                "the cursor changed now",
+            ),
+            Change::CursorBlink(on) => (Some("cursor"), "blink", on.to_string(), "applies now"),
+            Change::LineHeight(percent) => (
+                Some("font"),
+                "line_height",
+                (*percent as f32 / 100.0).to_string(),
+                "applies now",
+            ),
+            Change::Ligatures(on) => (Some("font"), "ligatures", on.to_string(), "applies now"),
+            Change::Opacity(percent) => (
+                Some("window"),
+                "opacity",
+                (*percent as f32 / 100.0).to_string(),
+                "applies after a restart",
+            ),
             Change::Scrollback(lines) => {
                 (None, "scrollback", lines.to_string(), "applies to new tabs")
             }
@@ -572,6 +602,33 @@ impl App {
             Change::PoshTheme(name) => self.config.shell_integration.oh_my_posh_theme = theme(name),
             Change::UpdateCheck(on) => self.config.update.check = *on,
             Change::Scrollback(lines) => self.config.scrollback = *lines as usize,
+            Change::CursorShape(shape) => {
+                self.config.cursor.shape = *shape;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.set_cursor_shape(*shape);
+                }
+                self.request_redraw();
+            }
+            Change::CursorBlink(on) => {
+                self.config.cursor.blink = *on;
+                self.cursor_activity = std::time::Instant::now();
+                self.request_redraw();
+            }
+            Change::LineHeight(percent) => {
+                self.config.font.line_height = *percent as f32 / 100.0;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.set_line_height(self.config.font.line_height);
+                }
+                self.relayout();
+            }
+            Change::Ligatures(on) => {
+                self.config.font.ligatures = *on;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.set_ligatures(*on);
+                }
+                self.request_redraw();
+            }
+            Change::Opacity(percent) => self.config.window.opacity = *percent as f32 / 100.0,
             Change::WindowWidth(px) => self.config.window.width = *px,
             Change::WindowHeight(px) => self.config.window.height = *px,
             Change::WindowTitle(title) => {
@@ -1056,12 +1113,17 @@ impl App {
                 })
                 .collect();
             let several = snapshots.len() > 1;
+            let cursor_on =
+                blink::visible(self.config.cursor.blink, self.cursor_activity.elapsed());
             let broadcasting = self.broadcast == Some((self.tabs.active_index(), self.tabs.len()));
             let views: Vec<PaneView<'_>> = snapshots
                 .iter()
                 .map(|(rect, grid, cursor, is_focused)| PaneView {
                     grid,
-                    cursor: (*is_focused || broadcasting).then_some(*cursor).flatten(),
+                    cursor: (*is_focused || broadcasting)
+                        .then_some(*cursor)
+                        .flatten()
+                        .filter(|_| cursor_on),
                     col: usize::from(rect.col),
                     row: usize::from(rect.row),
                     focus: match (several, is_focused) {
@@ -1098,6 +1160,7 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
+        self.cursor_activity = std::time::Instant::now();
 
         if self.welcome {
             self.on_welcome_key(event);
@@ -1194,6 +1257,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Wake => {
+                self.cursor_activity = std::time::Instant::now();
                 self.settle =
                     Some(std::time::Instant::now() + std::time::Duration::from_millis(SETTLE_MS));
                 self.request_redraw();
@@ -1254,10 +1318,12 @@ impl ApplicationHandler<UserEvent> for App {
             .scrolling
             .get()
             .then(|| now + std::time::Duration::from_millis(MARQUEE_STEP_MS as u64));
-        let next = match (step, self.settle) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let blink = self
+            .config
+            .cursor
+            .blink
+            .then(|| now + blink::until_next_change(self.cursor_activity.elapsed()));
+        let next = [step, self.settle, blink].into_iter().flatten().min();
         event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,

@@ -7,11 +7,12 @@
 use std::sync::Arc;
 
 use crate::quads::{Quads, Rect as QuadRect};
+use glyphon::cosmic_text::{FeatureTag, FontFeatures};
 use glyphon::{
     Attrs, Buffer, Cache, Color as GpuColor, Family, FontSystem, Metrics, Resolution, Shaping,
     SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
 };
-use myterm_core::config::{FontConfig, ThemeConfig};
+use myterm_core::config::{CursorShape, FontConfig, ThemeConfig};
 use myterm_core::{Attrs as CellAttrs, Color as CellColor, Grid};
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, DeviceDescriptor, Instance, LoadOp,
@@ -172,6 +173,64 @@ pub struct Rule {
 }
 
 /// How thick a [`Rule`] is for cells `cell_width` wide, in pixels.
+/// The line height ratios the renderer accepts; a hand-written value outside
+/// them would make the cells vanish or fill the window.
+fn clamp_line_height(ratio: f32) -> f32 {
+    if ratio.is_finite() {
+        ratio.clamp(1.0, 2.0)
+    } else {
+        1.3
+    }
+}
+
+/// Text attributes for terminal output: the pane's family and color, bold when
+/// asked, and the font's ligatures turned off when they are not wanted.
+fn text_attrs<'a>(family: Family<'a>, color: GpuColor, bold: bool, ligatures: bool) -> Attrs<'a> {
+    let mut attrs = Attrs::new().family(family).color(color);
+    if bold {
+        attrs = attrs.weight(Weight::BOLD);
+    }
+    if !ligatures {
+        let mut features = FontFeatures::new();
+        features
+            .disable(FeatureTag::STANDARD_LIGATURES)
+            .disable(FeatureTag::CONTEXTUAL_LIGATURES)
+            .disable(FeatureTag::CONTEXTUAL_ALTERNATES);
+        attrs = attrs.font_features(features);
+    }
+    attrs
+}
+
+/// The cursor shapes drawn as a thin rectangle.
+trait LineCursor {
+    /// `(left, top, width, height)` of the cursor in the cell at `left, top`,
+    /// or `None` for the block, which is drawn as a glyph over the cell.
+    fn line_rect(
+        self,
+        left: f32,
+        top: f32,
+        cell_width: f32,
+        line_height: f32,
+    ) -> Option<(f32, f32, f32, f32)>;
+}
+
+impl LineCursor for CursorShape {
+    fn line_rect(
+        self,
+        left: f32,
+        top: f32,
+        cell_width: f32,
+        line_height: f32,
+    ) -> Option<(f32, f32, f32, f32)> {
+        let thick = (cell_width * 0.14).round().max(2.0);
+        match self {
+            CursorShape::Block => None,
+            CursorShape::Bar => Some((left, top, thick, line_height)),
+            CursorShape::Underline => Some((left, top + line_height - thick, cell_width, thick)),
+        }
+    }
+}
+
 fn rule_thickness(cell_width: f32) -> f32 {
     (cell_width / 6.0).round().max(1.0)
 }
@@ -199,6 +258,8 @@ pub struct Renderer {
     text_renderer: TextRenderer,
     quads: Quads,
     metrics: Metrics,
+    cursor_shape: CursorShape,
+    ligatures: bool,
     cell_width: f32,
     cell_height: f32,
     theme: Theme,
@@ -210,6 +271,7 @@ impl Renderer {
         window: Arc<Window>,
         display: OwnedDisplayHandle,
         font: &FontConfig,
+        cursor_shape: CursorShape,
         theme: Theme,
     ) -> Result<Self, String> {
         let font_size = font.size;
@@ -276,7 +338,7 @@ impl Renderer {
         let scale = window.scale_factor() as f32;
         let metrics = Metrics::new(
             (font_size * scale).max(1.0),
-            (font_size * scale * 1.3).max(1.0),
+            (font_size * scale * clamp_line_height(font.line_height)).max(1.0),
         );
         let cell_width = measure_cell_width(&mut font_system, metrics, family_of(&font_family));
 
@@ -304,6 +366,8 @@ impl Renderer {
             text_renderer,
             quads,
             metrics,
+            cursor_shape,
+            ligatures: font.ligatures,
             cell_width,
             cell_height: metrics.line_height,
             theme,
@@ -332,6 +396,22 @@ impl Renderer {
     }
 
     /// Recreate the swap chain after a lost or outdated surface.
+    pub fn set_cursor_shape(&mut self, shape: CursorShape) {
+        self.cursor_shape = shape;
+    }
+
+    pub fn set_ligatures(&mut self, on: bool) {
+        self.ligatures = on;
+    }
+
+    /// Change the line height; the caller must lay the panes out again, since
+    /// the cell height (and so the number of rows) changes.
+    pub fn set_line_height(&mut self, ratio: f32) {
+        let height = (self.metrics.font_size * clamp_line_height(ratio)).max(1.0);
+        self.metrics = Metrics::new(self.metrics.font_size, height);
+        self.cell_height = height;
+    }
+
     /// Use new colors from the next frame on.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
@@ -490,10 +570,7 @@ impl Renderer {
                     let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
                     buffer.set_wrap(Wrap::None);
                     buffer.set_size(Some(run_width), Some(line_height));
-                    let mut attrs = Attrs::new().family(family).color(color);
-                    if self.bold {
-                        attrs = attrs.weight(Weight::BOLD);
-                    }
+                    let attrs = text_attrs(family, color, self.bold, self.ligatures);
                     buffer.set_text(&text, &attrs, Shaping::Advanced, None);
                     buffer.shape_until_scroll(&mut self.font_system, false);
 
@@ -502,9 +579,22 @@ impl Renderer {
                 }
             }
 
-            // Block cursor: a filled cell painted on top of the pane.
+            // The cursor, in the shape asked for.
             if let Some((cursor_row, cursor_col)) = view.cursor {
-                if cursor_row < grid.rows() {
+                let (cursor_left, cursor_top) = (
+                    pane_left + cursor_col as f32 * cell_width,
+                    pane_top + cursor_row as f32 * line_height,
+                );
+                if let Some((x, y, w, h)) =
+                    self.cursor_shape
+                        .line_rect(cursor_left, cursor_top, cell_width, line_height)
+                {
+                    // A bar or an underline sits under the text, so the
+                    // character stays readable.
+                    if cursor_row < grid.rows() {
+                        boxes.push((x, y, w, h, self.theme.cursor));
+                    }
+                } else if cursor_row < grid.rows() {
                     let mut buffer = Buffer::new(&mut self.font_system, self.metrics);
                     buffer.set_size(Some(cell_width.max(1.0)), Some(line_height));
                     let attrs = Attrs::new()
@@ -512,12 +602,7 @@ impl Renderer {
                         .color(to_gpu_color(self.theme.cursor));
                     buffer.set_text("\u{2588}", &attrs, Shaping::Advanced, None);
                     buffer.shape_until_scroll(&mut self.font_system, false);
-                    placements.push((
-                        buffers.len(),
-                        pane_left + cursor_col as f32 * cell_width,
-                        pane_top + cursor_row as f32 * line_height,
-                        bounds,
-                    ));
+                    placements.push((buffers.len(), cursor_left, cursor_top, bounds));
                     buffers.push(buffer);
                 }
             }
@@ -844,6 +929,34 @@ pub(crate) fn should_retry(failed_frames: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::rule_thickness;
+
+    #[test]
+    fn a_bar_and_an_underline_are_thin_lines_inside_the_cell_and_a_block_is_a_glyph() {
+        use super::{CursorShape, LineCursor};
+        assert_eq!(CursorShape::Block.line_rect(10.0, 20.0, 9.0, 18.0), None);
+        let (x, y, w, h) = CursorShape::Bar.line_rect(10.0, 20.0, 9.0, 18.0).unwrap();
+        assert_eq!((x, y, h), (10.0, 20.0, 18.0));
+        assert!((2.0..9.0).contains(&w), "thin: {w}");
+        let (x, y, w, h) = CursorShape::Underline
+            .line_rect(10.0, 20.0, 9.0, 18.0)
+            .unwrap();
+        assert_eq!((x, w), (10.0, 9.0));
+        assert!(h >= 2.0 && y + h == 38.0, "sits on the bottom of the cell");
+        // A tiny cell still gets a visible line.
+        let (_, _, w, _) = CursorShape::Bar.line_rect(0.0, 0.0, 3.0, 6.0).unwrap();
+        assert_eq!(w, 2.0);
+    }
+
+    #[test]
+    fn a_hand_written_line_height_cannot_break_the_layout() {
+        use super::clamp_line_height;
+        assert_eq!(clamp_line_height(1.3), 1.3);
+        assert_eq!(clamp_line_height(0.0), 1.0);
+        assert_eq!(clamp_line_height(-3.0), 1.0);
+        assert_eq!(clamp_line_height(40.0), 2.0);
+        assert_eq!(clamp_line_height(f32::NAN), 1.3);
+        assert_eq!(clamp_line_height(f32::INFINITY), 1.3);
+    }
 
     #[test]
     fn a_rule_is_at_least_one_pixel_and_grows_with_the_cell() {

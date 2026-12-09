@@ -1425,6 +1425,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn shortcut_row(s: &SettingsScreen, label: &str) -> (usize, String, bool, bool) {
         let row = s
             .rows_on(Page::Keys)
@@ -1441,6 +1442,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn chord(text: &str) -> Chord {
         Chord::parse(text).unwrap()
     }

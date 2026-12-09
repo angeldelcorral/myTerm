@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use crate::canvas::{Canvas, Fill, Label, Rgb, LINE};
 use crate::icon;
-use crate::renderer::mix;
+use crate::renderer::{contrast_text, mix};
+use myterm_core::palette::parse_hex;
 use myterm_core::settings::{Control, Page, RowView, SettingsAction, SettingsKey, SettingsScreen};
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
@@ -33,6 +34,10 @@ const ROW_HEIGHT: f32 = 52.0;
 const ROW_GAP: f32 = 8.0;
 const MARGIN: f32 = 32.0;
 const INNER: f32 = 16.0;
+const PREVIEW_HEIGHT: f32 = 112.0;
+
+/// Text width: `(text, size, bold, monospace)` in, logical pixels out.
+type Measure<'a> = &'a mut dyn FnMut(&str, f32, bool, bool) -> f32;
 
 /// What a click can land on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +93,15 @@ impl Frame {
             size,
             color,
             bold,
+            mono: false,
         });
+    }
+
+    fn mono_label(&mut self, text: &str, left: f32, top: f32, size: f32, color: Rgb) {
+        self.label(text, left, top, size, color, false);
+        if let Some(label) = self.labels.last_mut() {
+            label.mono = true;
+        }
     }
 
     fn zone(&mut self, left: f32, top: f32, width: f32, height: f32, hit: Hit) {
@@ -117,14 +130,14 @@ fn centered(top: f32, height: f32, size: f32) -> f32 {
     top + (height - size * LINE) / 2.0
 }
 
-/// Lay out the window at `size` (logical pixels). `measure(text, size, bold)`
+/// Lay out the window at `size` (logical pixels). `measure(text, size, bold, monospace)`
 /// returns a text width.
 pub fn build(
     screen: &SettingsScreen,
     page: Page,
     hover: Option<Hit>,
     size: (f32, f32),
-    measure: &mut dyn FnMut(&str, f32, bool) -> f32,
+    measure: Measure<'_>,
 ) -> Frame {
     let (width, height) = size;
     let mut frame = Frame::default();
@@ -180,8 +193,13 @@ pub fn build(
         frame.label(&path, left, 184.0, 14.0, TEXT, false);
     }
 
+    let mut first = 80.0;
+    if page == Page::Colors {
+        preview(&mut frame, screen, (left, first, card_width), measure);
+        first += PREVIEW_HEIGHT + 16.0;
+    }
     for (i, row) in screen.rows_on(page).iter().enumerate() {
-        let top = 80.0 + i as f32 * (ROW_HEIGHT + ROW_GAP);
+        let top = first + i as f32 * (ROW_HEIGHT + ROW_GAP);
         row_card(&mut frame, row, hover, (left, top, card_width), measure);
     }
 
@@ -197,7 +215,7 @@ fn row_card(
     row: &RowView,
     hover: Option<Hit>,
     (left, top, width): (f32, f32, f32),
-    measure: &mut dyn FnMut(&str, f32, bool) -> f32,
+    measure: Measure<'_>,
 ) {
     let hovered =
         matches!(hover, Some(Hit::Row(i) | Hit::Prev(i) | Hit::Next(i)) if i == row.index);
@@ -272,9 +290,46 @@ fn row_card(
                 false,
             );
         }
+        Control::Color { value, editing } => {
+            let swatch = 28.0;
+            let color = parse_hex(value);
+            let w = 112.0;
+            let x = right - swatch - 10.0 - w;
+            frame.fill(x, middle(32.0), w, 32.0, FIELD);
+            if *editing {
+                frame.fill(x, middle(32.0) + 30.0, w, 2.0, ACCENT);
+            }
+            let shown = match (*editing, value.is_empty()) {
+                (true, _) => format!("{value}|"),
+                (false, true) => "auto".to_string(),
+                (false, false) => value.clone(),
+            };
+            let tint = if value.is_empty() && !editing {
+                MUTED
+            } else {
+                TEXT
+            };
+            frame.mono_label(
+                &shown,
+                x + 10.0,
+                centered(middle(32.0), 32.0, 14.0),
+                14.0,
+                tint,
+            );
+            if let Some(color) = color {
+                frame.fill(
+                    right - swatch - 1.0,
+                    middle(swatch) - 1.0,
+                    swatch + 2.0,
+                    swatch + 2.0,
+                    OFF,
+                );
+                frame.fill(right - swatch, middle(swatch), swatch, swatch, color);
+            }
+        }
         Control::Button => {
             let text = "Check now";
-            let w = measure(text, 14.0, true) + 32.0;
+            let w = measure(text, 14.0, true, false) + 32.0;
             let x = right - w;
             frame.fill(x, middle(32.0), w, 32.0, ACCENT);
             frame.label(
@@ -289,6 +344,68 @@ fn row_card(
     }
 }
 
+/// A sample of terminal output in the colors being edited, so a change is seen
+/// before it is judged.
+fn preview(
+    frame: &mut Frame,
+    screen: &SettingsScreen,
+    (left, top, width): (f32, f32, f32),
+    measure: Measure<'_>,
+) {
+    let rows = screen.rows_on(Page::Colors);
+    let color_of = |label: &str, fallback: Rgb| {
+        rows.iter()
+            .find(|r| r.label == label)
+            .and_then(|r| match &r.control {
+                Control::Color { value, .. } => parse_hex(value),
+                _ => None,
+            })
+            .unwrap_or(fallback)
+    };
+    let text = color_of("Text", TEXT);
+    let background = color_of("Background", BACKGROUND);
+    let cursor = color_of("Cursor", TEXT);
+    let selection = color_of("Selection fill", ACCENT);
+    // An empty selection text is automatic contrast: not a color, so the
+    // fallback applies.
+    let selection_text = color_of("Selection text", contrast_text(selection));
+
+    frame.fill(
+        left - 1.0,
+        top - 1.0,
+        width + 2.0,
+        PREVIEW_HEIGHT + 2.0,
+        OFF,
+    );
+    frame.fill(left, top, width, PREVIEW_HEIGHT, background);
+    let size = 14.0;
+    let cell = measure("M", size, false, true);
+    let line = size * LINE + 2.0;
+    let x = left + INNER;
+    let y = |n: f32| top + 14.0 + n * line;
+
+    let (blue, green, red) = ((0x72, 0x9f, 0xcf), (0x8a, 0xe2, 0x34), (0xef, 0x29, 0x29));
+    frame.mono_label("~/myterm", x, y(0.0), size, blue);
+    frame.mono_label("$ cargo test", x + cell * 9.0, y(0.0), size, text);
+    frame.mono_label("test result:", x, y(1.0), size, text);
+    frame.mono_label("ok", x + cell * 13.0, y(1.0), size, green);
+    frame.mono_label("3 passed;", x + cell * 16.0, y(1.0), size, text);
+    frame.mono_label("1 failed", x + cell * 26.0, y(1.0), size, red);
+    frame.mono_label("select", x, y(2.0), size, text);
+    let picked = "some text";
+    frame.fill(
+        x + cell * 7.0,
+        y(2.0),
+        cell * picked.len() as f32,
+        size * LINE,
+        selection,
+    );
+    frame.mono_label(picked, x + cell * 7.0, y(2.0), size, selection_text);
+    frame.mono_label("to copy", x + cell * 17.0, y(2.0), size, text);
+    frame.mono_label("$", x, y(3.0), size, text);
+    frame.fill(x + cell * 2.0, y(3.0), cell, size * LINE, cursor);
+}
+
 /// `‹ value ›` with a click zone on each arrow. A choice with nothing to pick
 /// shows just the value.
 fn stepper(
@@ -298,10 +415,10 @@ fn stepper(
     active: bool,
     right: f32,
     top: f32,
-    measure: &mut dyn FnMut(&str, f32, bool) -> f32,
+    measure: Measure<'_>,
 ) {
     let arrow = 28.0;
-    let value_width = measure(value, 14.0, false);
+    let value_width = measure(value, 14.0, false, false);
     let value_left = right - arrow - value_width - 8.0;
     let line = centered(top, ROW_HEIGHT, 15.0);
     if !active {
@@ -374,8 +491,8 @@ impl SettingsWindow {
     ) -> Result<Self, String> {
         let attributes = icon::apply(Window::default_attributes())
             .with_title("myTerm Settings")
-            .with_inner_size(LogicalSize::new(760.0, 520.0))
-            .with_min_inner_size(LogicalSize::new(560.0, 380.0));
+            .with_inner_size(LogicalSize::new(880.0, 680.0))
+            .with_min_inner_size(LogicalSize::new(640.0, 620.0));
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -554,7 +671,7 @@ impl SettingsWindow {
             self.page,
             self.hover,
             size,
-            &mut |text, px, bold| canvas.text_width(text, px, bold),
+            &mut |text, px, bold, mono| canvas.text_width(text, px, bold, mono),
         );
         if self.canvas.render(BACKGROUND, &frame.fills, &frame.labels) {
             self.window.request_redraw();
@@ -585,7 +702,7 @@ mod tests {
     }
 
     fn frame(page: Page, size: (f32, f32)) -> Frame {
-        build(&screen(), page, None, size, &mut |text, px, _| {
+        build(&screen(), page, None, size, &mut |text, px, _, _| {
             text.chars().count() as f32 * px * 0.5
         })
     }
@@ -647,6 +764,48 @@ mod tests {
             f.hit_at((row.left + 20.0, row.top + 10.0)),
             Some(Hit::Row(size_row))
         );
+    }
+
+    #[test]
+    fn the_colors_page_previews_the_colors_and_shows_a_swatch_for_each() {
+        let f = frame(Page::Colors, (880.0, 680.0));
+        let has_fill = |color: Rgb| f.fills.iter().any(|fill| fill.color == color);
+        // The preview paints the theme background, the selection and the cursor.
+        assert!(has_fill((0x1e, 0x1e, 0x2e)));
+        assert!(has_fill((0x89, 0xb4, 0xfa)));
+        assert!(has_fill((0xf5, 0xe0, 0xdc)));
+        for text in ["some text", "ok", "1 failed"] {
+            assert!(f.labels.iter().any(|l| l.text == text && l.mono), "{text}");
+        }
+        // Six rows: the preset and five colors, each clickable.
+        let rows = f
+            .zones
+            .iter()
+            .filter(|z| matches!(z.hit, Hit::Row(_)))
+            .count();
+        assert_eq!(rows, 6);
+        assert!(
+            f.labels.iter().any(|l| l.text == "auto"),
+            "selection text starts automatic"
+        );
+    }
+
+    #[test]
+    fn automatic_selection_text_is_black_on_a_light_fill_in_the_preview() {
+        let f = frame(Page::Colors, (880.0, 680.0));
+        let picked = f.labels.iter().find(|l| l.text == "some text").unwrap();
+        assert_eq!(picked.color, (0, 0, 0));
+    }
+
+    #[test]
+    fn the_colors_page_fits_the_smallest_window() {
+        let f = frame(Page::Colors, (640.0, 620.0));
+        for fill in f.fills.iter().filter(|fill| fill.height == ROW_HEIGHT) {
+            assert!(
+                fill.top + fill.height <= 620.0 - 36.0,
+                "a row runs under the notice"
+            );
+        }
     }
 
     #[test]

@@ -19,6 +19,8 @@ Branch: feat/settings-window. Delivery: ask-on-risk (user publishes explicitly).
 - [x] T2 (S3-S5) app: `canvas.rs` pixel renderer for a window (rects + text). inline.
 - [x] T3 (S3-S7) app: settings window (layout, hit testing, input), wired to the Settings command, overlay removed. inline.
 - [x] T4 (S1) docs: README, CHANGELOG, help text.
+- [x] T5 (S6) slice 2: Colors page: `palette.rs` (keys, presets, hex check), color rows + presets in `SettingsScreen`, color control + live preview in the window, live theme apply. inline.
+- [x] T6 (S7) core: removed the old in-terminal settings drawing. inline.
 
 ## Log
 
@@ -28,4 +30,5 @@ Branch: feat/settings-window. Delivery: ask-on-risk (user publishes explicitly).
 - L2 (2026-12-08): "un solo perfil por ahora, me gustaria una interfaz grafica, no como esta atualmente que es dentro de la terminal seleccionar con enter cambiar los estados, la prefiero mas dinamica y esteticamene visible, podria ser una ventana flotante, no una terminal, algo mucho mas vistoso agradable"
 - L3 (2026-12-08): "la ventana del sistema aparte"
 - L4 (2026-12-08): "sí, empieza con el primer slice"
+- L5 (2026-12-08): "sigue con la página de colores"
 - Route: all inline (one understood change per task, no parallel units).

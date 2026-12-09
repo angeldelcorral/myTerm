@@ -332,6 +332,11 @@ impl Renderer {
     }
 
     /// Recreate the swap chain after a lost or outdated surface.
+    /// Use new colors from the next frame on.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+    }
+
     pub fn reconfigure(&mut self) {
         self.surface.configure(&self.device, &self.config);
     }
@@ -727,7 +732,7 @@ pub(crate) fn srgb_to_linear(value: u8) -> f64 {
 }
 
 /// Black or white, whichever reads better on `fill`.
-fn contrast_text((r, g, b): Rgb) -> Rgb {
+pub(crate) fn contrast_text((r, g, b): Rgb) -> Rgb {
     let luminance =
         0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b);
     if luminance > 0.179 {

@@ -45,6 +45,8 @@ pub struct Label {
     pub size: f32,
     pub color: Rgb,
     pub bold: bool,
+    /// Monospace, for text that shows terminal output.
+    pub mono: bool,
 }
 
 /// Line box height as a multiple of the font size.
@@ -141,8 +143,8 @@ impl Canvas {
 
     /// Width of `text` at `size`, in logical pixels, for right-aligning and
     /// centering.
-    pub fn text_width(&mut self, text: &str, size: f32, bold: bool) -> f32 {
-        let mut buffer = self.buffer(text, size, bold, None);
+    pub fn text_width(&mut self, text: &str, size: f32, bold: bool, mono: bool) -> f32 {
+        let mut buffer = self.buffer(text, size, bold, mono, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
         buffer
             .layout_runs()
@@ -151,12 +153,24 @@ impl Canvas {
             / self.scale
     }
 
-    fn buffer(&mut self, text: &str, size: f32, bold: bool, width: Option<f32>) -> Buffer {
+    fn buffer(
+        &mut self,
+        text: &str,
+        size: f32,
+        bold: bool,
+        mono: bool,
+        width: Option<f32>,
+    ) -> Buffer {
         let px = (size * self.scale).max(1.0);
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(px, px * LINE));
         buffer.set_wrap(Wrap::None);
         buffer.set_size(width, Some(px * LINE));
-        let mut attrs = Attrs::new().family(Family::SansSerif);
+        let family = if mono {
+            Family::Monospace
+        } else {
+            Family::SansSerif
+        };
+        let mut attrs = Attrs::new().family(family);
         if bold {
             attrs = attrs.weight(Weight::BOLD);
         }
@@ -199,7 +213,7 @@ impl Canvas {
         let buffers: Vec<Buffer> = labels
             .iter()
             .map(|label| {
-                let mut buffer = self.buffer(&label.text, label.size, label.bold, None);
+                let mut buffer = self.buffer(&label.text, label.size, label.bold, label.mono, None);
                 buffer.shape_until_scroll(&mut self.font_system, false);
                 buffer
             })

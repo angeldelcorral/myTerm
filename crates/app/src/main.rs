@@ -472,6 +472,26 @@ impl App {
                 toml_string(name),
                 "applies to new tabs",
             ),
+            Change::Colors(colors) => {
+                let path = Config::default_path();
+                for (key, value) in colors {
+                    if let Err(err) = Config::save_value(
+                        &path,
+                        Some("theme"),
+                        key.toml_key(),
+                        &toml_string(value),
+                    ) {
+                        return format!("Could not save to {}: {err}", path.display());
+                    }
+                    self.config.theme.set(*key, value.clone());
+                }
+                self.theme = Theme::from_config(&self.config.theme);
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.set_theme(self.theme);
+                }
+                self.request_redraw();
+                return "Saved; the terminal uses the new colors now.".to_string();
+            }
             Change::DefaultTerminal(on) => {
                 return match set_default_terminal(*on) {
                     Ok(()) if *on => "Saved; myTerm is now the default terminal.".to_string(),
@@ -500,7 +520,7 @@ impl App {
             Change::BashTheme(name) => self.config.shell_integration.oh_my_bash_theme = theme(name),
             Change::PoshTheme(name) => self.config.shell_integration.oh_my_posh_theme = theme(name),
             Change::UpdateCheck(on) => self.config.update.check = *on,
-            Change::DefaultTerminal(_) => {}
+            Change::DefaultTerminal(_) | Change::Colors(_) => {}
         }
         format!("Saved; {note}.")
     }

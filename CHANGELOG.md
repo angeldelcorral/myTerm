@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Shell themes, Updates, About) and clickable controls, instead of an
   in-terminal screen driven with Enter.
 
+### Added
+
+- A **Colors** page in the settings window: a live preview of terminal output,
+  seven presets (Default, Dracula, Nord, Tokyo Night, Gruvbox Dark, Solarized
+  Dark, Light) and the text, background, cursor and selection colors, typed as
+  `#rrggbb`. Changes reach the terminal at once and are saved to `[theme]`.
+
 ## [0.9.0] - 2026-12-08
 
 ### Changed

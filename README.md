@@ -162,7 +162,7 @@ offered only when the desktop entry is installed.
 Press `Ctrl+,` (`Cmd+,` on macOS), or click the cog at the left end of the tab
 bar, to open the settings window, so you never have to edit a file. It is a
 window of its own beside the terminal, with a sidebar of pages: **Terminal**
-(shell, scrollback, default terminal), **Text** (font, font size, bold text,
+(shell, scrollback, default terminal), **Text** (font, picked from the installed ones, font size, bold text,
 line height, ligatures), **Colors** (a preview
 of terminal output, a preset and the text, background, cursor and selection
 colors, applied to the terminal as you change them), **Window** (title, which

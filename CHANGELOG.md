@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The **Font** setting is a list of the monospace fonts installed on the system
+  (with the system monospace first) instead of a text box. Click it to open the
+  list, then click a font or use the arrows and Enter; Esc goes back.
+
 ## [1.0.0] - 2026-12-08
 
 ### Changed

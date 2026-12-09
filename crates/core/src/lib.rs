@@ -14,6 +14,7 @@ pub mod layout;
 pub mod modes;
 pub mod mouse;
 mod overlay;
+pub mod palette;
 pub mod picker;
 pub mod pty;
 pub mod selection;

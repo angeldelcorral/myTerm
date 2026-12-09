@@ -1,10 +1,11 @@
-//! The settings screen: edit the configuration without opening `config.toml`.
+//! The settings: edit the configuration without opening `config.toml`.
 //!
-//! Like the other overlays it is a plain state machine that draws into a
-//! [`Grid`]. The application feeds it keys (or a click on a row) and saves
-//! whatever [`SettingsAction::Save`] reports.
+//! A plain state machine. The settings window shows [`SettingsScreen::rows_on`]
+//! and feeds it clicks and keys; the application saves whatever
+//! [`SettingsAction::Save`] reports.
 
 use crate::config::Config;
+use crate::palette::{normalize_hex, preset_of, ThemeKey, PRESETS};
 use crate::themes::Theme;
 
 /// Smallest and largest font size the screen offers, in points.
@@ -22,6 +23,9 @@ pub enum Change {
     BashTheme(String),
     PoshTheme(String),
     UpdateCheck(bool),
+    /// One or more `[theme]` colors, each as `#rrggbb` (empty selection text
+    /// means automatic contrast).
+    Colors(Vec<(ThemeKey, String)>),
     /// Make myTerm the terminal other programs open (Linux).
     DefaultTerminal(bool),
 }
@@ -59,6 +63,8 @@ enum Field {
     DefaultTerminal,
     BackgroundCheck,
     CheckNow,
+    ColorPreset,
+    Color(ThemeKey),
 }
 
 /// What each row looks like and how it reacts.
@@ -73,6 +79,8 @@ enum Kind {
     Size(f32),
     Toggle(bool),
     Button,
+    /// A `#rrggbb` color; empty means automatic.
+    Color(String),
 }
 
 struct Row {
@@ -85,6 +93,7 @@ struct Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Terminal,
+    Colors,
     ShellThemes,
     Updates,
     About,
@@ -92,8 +101,9 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Page; 4] = [
+    pub const ALL: [Page; 5] = [
         Page::Terminal,
+        Page::Colors,
         Page::ShellThemes,
         Page::Updates,
         Page::About,
@@ -102,6 +112,7 @@ impl Page {
     pub fn label(self) -> &'static str {
         match self {
             Page::Terminal => "Terminal",
+            Page::Colors => "Colors",
             Page::ShellThemes => "Shell themes",
             Page::Updates => "Updates",
             Page::About => "About",
@@ -125,6 +136,12 @@ pub enum Control {
     },
     Size(f32),
     Button,
+    /// A color: `value` is the `#rrggbb` shown (or the text being typed), empty
+    /// meaning automatic.
+    Color {
+        value: String,
+        editing: bool,
+    },
 }
 
 /// One setting as the window shows it.
@@ -148,6 +165,25 @@ impl Field {
             | Field::DefaultTerminal => Page::Terminal,
             Field::ZshTheme | Field::BashTheme | Field::PoshTheme => Page::ShellThemes,
             Field::BackgroundCheck | Field::CheckNow => Page::Updates,
+            Field::ColorPreset | Field::Color(_) => Page::Colors,
+        }
+    }
+
+    /// Where the row sits among the rows of its page.
+    fn order(self) -> usize {
+        match self {
+            Field::Shell => 0,
+            Field::FontFamily => 1,
+            Field::FontSize => 2,
+            Field::FontStyle => 3,
+            Field::DefaultTerminal => 4,
+            Field::ColorPreset => 5,
+            Field::Color(key) => 6 + ThemeKey::ALL.iter().position(|k| *k == key).unwrap_or(0),
+            Field::ZshTheme => 20,
+            Field::BashTheme => 21,
+            Field::PoshTheme => 22,
+            Field::BackgroundCheck => 30,
+            Field::CheckNow => 31,
         }
     }
 }
@@ -190,6 +226,19 @@ fn known_shell_value(shells: &[String], current: &str) -> String {
         .find(|s| s.as_str() == current || shell_name(s) == shell_name(current))
         .cloned()
         .unwrap_or_else(|| current.to_string())
+}
+
+/// The preset row: every preset, then "Custom" when the colors match none.
+fn preset_kind(theme: &crate::config::ThemeConfig) -> Kind {
+    let mut options: Vec<(String, String)> = PRESETS
+        .iter()
+        .map(|p| (p.name.to_string(), p.name.to_string()))
+        .collect();
+    let at = preset_of(theme).unwrap_or_else(|| {
+        options.push(("Custom".to_string(), "Custom".to_string()));
+        options.len() - 1
+    });
+    Kind::Choice { options, at }
 }
 
 fn theme_options(themes: &[Theme]) -> Vec<(String, String)> {
@@ -266,7 +315,18 @@ impl SettingsScreen {
                 label: "Check for updates now",
                 kind: Kind::Button,
             },
+            Row {
+                field: Field::ColorPreset,
+                label: "Preset",
+                kind: preset_kind(&config.theme),
+            },
         ];
+        let mut rows = rows;
+        rows.extend(ThemeKey::ALL.iter().map(|key| Row {
+            field: Field::Color(*key),
+            label: key.label(),
+            kind: Kind::Color(config.theme.get(*key).to_string()),
+        }));
         Self {
             rows,
             selected: 0,
@@ -300,18 +360,6 @@ impl SettingsScreen {
 
     /// The settings on `page`, in display order.
     pub fn rows_on(&self, page: Page) -> Vec<RowView> {
-        let order = |field: Field| match field {
-            Field::Shell => 0,
-            Field::FontFamily => 1,
-            Field::FontSize => 2,
-            Field::FontStyle => 3,
-            Field::DefaultTerminal => 4,
-            Field::ZshTheme => 5,
-            Field::BashTheme => 6,
-            Field::PoshTheme => 7,
-            Field::BackgroundCheck => 8,
-            Field::CheckNow => 9,
-        };
         let mut rows: Vec<RowView> = self
             .rows
             .iter()
@@ -324,7 +372,7 @@ impl SettingsScreen {
                 selected: index == self.selected,
             })
             .collect();
-        rows.sort_by_key(|view| order(self.rows[view.index].field));
+        rows.sort_by_key(|view| self.rows[view.index].field.order());
         rows
     }
 
@@ -344,6 +392,13 @@ impl SettingsScreen {
             },
             Kind::Size(size) => Control::Size(*size),
             Kind::Button => Control::Button,
+            Kind::Color(value) => Control::Color {
+                value: match (&self.editing, index == self.selected) {
+                    (Some(buffer), true) => buffer.clone(),
+                    _ => value.clone(),
+                },
+                editing: self.editing.is_some() && index == self.selected,
+            },
         }
     }
 
@@ -425,6 +480,9 @@ impl SettingsScreen {
 
     fn commit_text(&mut self, text: String) -> SettingsAction {
         let text = text.trim().to_string();
+        if let Field::Color(key) = self.rows[self.selected].field {
+            return self.commit_color(key, &text);
+        }
         let row = &mut self.rows[self.selected];
         if text.is_empty() {
             return SettingsAction::None;
@@ -438,10 +496,83 @@ impl SettingsScreen {
         }
     }
 
+    fn commit_color(&mut self, key: ThemeKey, text: &str) -> SettingsAction {
+        let value = if text.is_empty() && key.may_be_empty() {
+            String::new()
+        } else if let Some(hex) = normalize_hex(text) {
+            hex
+        } else {
+            self.notice = "Not a color: write it like #89b4fa.".to_string();
+            return SettingsAction::None;
+        };
+        self.set_color(key, value.clone());
+        SettingsAction::Save(Change::Colors(vec![(key, value)]))
+    }
+
+    fn set_color(&mut self, key: ThemeKey, value: String) {
+        if let Some(row) = self.rows.iter_mut().find(|r| r.field == Field::Color(key)) {
+            row.kind = Kind::Color(value);
+        }
+        self.refresh_preset();
+    }
+
+    /// Point the preset row at the preset the color rows now spell out, or at
+    /// "Custom".
+    fn refresh_preset(&mut self) {
+        let mut theme = crate::config::ThemeConfig::default();
+        for row in &self.rows {
+            if let (Field::Color(key), Kind::Color(value)) = (row.field, &row.kind) {
+                theme.set(key, value.clone());
+            }
+        }
+        if let Some(row) = self.rows.iter_mut().find(|r| r.field == Field::ColorPreset) {
+            row.kind = preset_kind(&theme);
+        }
+    }
+
+    /// Left/Right on the preset row: apply the next or previous preset to all
+    /// the colors. "Custom" is only shown, never chosen.
+    fn step_preset(&mut self, direction: i32) -> SettingsAction {
+        let current = match self.rows.iter().find(|r| r.field == Field::ColorPreset) {
+            Some(Row {
+                kind: Kind::Choice { at, .. },
+                ..
+            }) => *at as i32,
+            _ => return SettingsAction::None,
+        };
+        let len = PRESETS.len() as i32;
+        // From "Custom" (past the end) the first step lands on a real preset.
+        let next = if current >= len {
+            if direction > 0 {
+                0
+            } else {
+                len - 1
+            }
+        } else {
+            (current + direction).rem_euclid(len)
+        };
+        let preset = &PRESETS[next as usize];
+        let colors: Vec<(ThemeKey, String)> = ThemeKey::ALL
+            .iter()
+            .map(|key| (*key, preset.color(*key).to_string()))
+            .collect();
+        for (key, value) in &colors {
+            if let Some(row) = self.rows.iter_mut().find(|r| r.field == Field::Color(*key)) {
+                row.kind = Kind::Color(value.clone());
+            }
+        }
+        self.refresh_preset();
+        SettingsAction::Save(Change::Colors(colors))
+    }
+
     /// Enter on the selected row.
     fn activate(&mut self) -> SettingsAction {
         match &self.rows[self.selected].kind {
             Kind::Text(current) => {
+                self.editing = Some(current.clone());
+                SettingsAction::None
+            }
+            Kind::Color(current) => {
                 self.editing = Some(current.clone());
                 SettingsAction::None
             }
@@ -452,6 +583,9 @@ impl SettingsScreen {
 
     /// Left (`-1`) or Right (`1`) on the selected row.
     fn step(&mut self, direction: i32) -> SettingsAction {
+        if self.rows[self.selected].field == Field::ColorPreset {
+            return self.step_preset(direction);
+        }
         let row = &mut self.rows[self.selected];
         match (&mut row.kind, row.field) {
             (Kind::Choice { options, at }, field) => {
@@ -733,6 +867,17 @@ mod tests {
             ]
         );
         assert_eq!(
+            labels(Page::Colors),
+            [
+                "Preset",
+                "Text",
+                "Background",
+                "Cursor",
+                "Selection fill",
+                "Selection text"
+            ]
+        );
+        assert_eq!(
             labels(Page::ShellThemes),
             ["oh-my-zsh theme", "oh-my-bash theme", "oh-my-posh theme"]
         );
@@ -742,7 +887,7 @@ mod tests {
         );
         assert!(labels(Page::About).is_empty());
         let total: usize = Page::ALL.iter().map(|p| screen.rows_on(*p).len()).sum();
-        assert_eq!(total, 10);
+        assert_eq!(total, 16);
     }
 
     #[test]
@@ -767,6 +912,104 @@ mod tests {
             SettingsAction::None,
             "ignored while typing"
         );
+    }
+
+    fn color_value(s: &SettingsScreen, label: &str) -> String {
+        match s
+            .rows_on(Page::Colors)
+            .into_iter()
+            .find(|r| r.label == label)
+            .map(|r| r.control)
+        {
+            Some(Control::Color { value, .. }) => value,
+            other => panic!("no color row {label:?}: {other:?}"),
+        }
+    }
+
+    fn row_index(s: &SettingsScreen, label: &str) -> usize {
+        s.rows_on(Page::Colors)
+            .into_iter()
+            .find(|r| r.label == label)
+            .map(|r| r.index)
+            .unwrap()
+    }
+
+    fn type_into(s: &mut SettingsScreen, label: &str, text: &str) -> SettingsAction {
+        let index = row_index(s, label);
+        assert_eq!(s.activate_row(index), SettingsAction::None);
+        for _ in 0..8 {
+            s.press(SettingsKey::Backspace);
+        }
+        for c in text.chars() {
+            s.press(SettingsKey::Char(c));
+        }
+        s.press(SettingsKey::Enter)
+    }
+
+    #[test]
+    fn a_typed_color_is_normalized_saved_and_shown() {
+        let mut s = screen();
+        assert_eq!(
+            type_into(&mut s, "Background", "1E1E3F"),
+            SettingsAction::Save(Change::Colors(vec![(
+                ThemeKey::Background,
+                "#1e1e3f".into()
+            )]))
+        );
+        assert_eq!(color_value(&s, "Background"), "#1e1e3f");
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_color_is_refused_with_a_notice() {
+        let mut s = screen();
+        assert_eq!(type_into(&mut s, "Cursor", "pink"), SettingsAction::None);
+        assert_eq!(color_value(&s, "Cursor"), "#f5e0dc", "unchanged");
+        assert!(s.notice().contains("#89b4fa"));
+        assert_eq!(
+            type_into(&mut s, "Text", ""),
+            SettingsAction::None,
+            "empty text is not a color"
+        );
+    }
+
+    #[test]
+    fn only_the_selection_text_can_go_back_to_automatic() {
+        let mut s = screen();
+        type_into(&mut s, "Selection text", "#000000");
+        assert_eq!(
+            type_into(&mut s, "Selection text", ""),
+            SettingsAction::Save(Change::Colors(vec![(
+                ThemeKey::SelectionForeground,
+                String::new()
+            )]))
+        );
+        assert_eq!(color_value(&s, "Selection text"), "");
+    }
+
+    #[test]
+    fn a_preset_sets_every_color_and_editing_one_turns_it_custom() {
+        let mut s = screen();
+        let preset = row_index(&s, "Preset");
+        let SettingsAction::Save(Change::Colors(colors)) = s.adjust_row(preset, 1) else {
+            panic!("a preset saves colors");
+        };
+        assert_eq!(colors.len(), 5, "all of them");
+        assert_eq!(color_value(&s, "Background"), PRESETS[1].background);
+        assert!(matches!(
+            &s.rows_on(Page::Colors)[0].control,
+            Control::Choice { label, .. } if label == PRESETS[1].name
+        ));
+        type_into(&mut s, "Cursor", "#010203");
+        assert!(matches!(
+            &s.rows_on(Page::Colors)[0].control,
+            Control::Choice { label, .. } if label == "Custom"
+        ));
+        // From "Custom" the next step is a real preset, never "Custom" again.
+        s.adjust_row(preset, 1);
+        assert!(matches!(
+            &s.rows_on(Page::Colors)[0].control,
+            Control::Choice { label, .. } if label == PRESETS[0].name
+        ));
     }
 
     #[test]

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use clipboard::Clipboard;
-use myterm_core::keymap::{Command, Keymap};
+use myterm_core::keymap::{Command, KeyBinding, Keymap};
 use myterm_core::layout::{Axis, PaneId, Rect};
 use myterm_core::settings::{Change, SettingsAction, SettingsScreen, Themes};
 use myterm_core::tabs::{Closed, Tabs};
@@ -430,6 +430,11 @@ impl App {
         }
     }
 
+    /// Rebuild the shortcut table after `[keys]` changed.
+    fn rebuild_keymap(&mut self) {
+        self.keymap = Keymap::new(cfg!(target_os = "macos"), &self.config.keys).0;
+    }
+
     /// Write one setting to the config file and to the running config. Returns
     /// the line to show under the list.
     fn apply_change(&mut self, change: &Change) -> String {
@@ -492,6 +497,31 @@ impl App {
                 self.request_redraw();
                 return "Saved; the terminal uses the new colors now.".to_string();
             }
+            Change::Shortcut { command, chord } => (
+                Some("keys"),
+                command.name(),
+                toml_string(chord.as_deref().unwrap_or("none")),
+                "the shortcut works now",
+            ),
+            Change::ResetShortcuts => {
+                let path = Config::default_path();
+                for command in Command::ALL {
+                    if let Err(err) = Config::remove_value(&path, Some("keys"), command.name()) {
+                        return format!("Could not save to {}: {err}", path.display());
+                    }
+                }
+                // A `[keys]` written in a form that cannot be edited line by
+                // line stays; say so instead of claiming it is reset.
+                if Config::load(&path).is_ok_and(|saved| !saved.keys.is_empty()) {
+                    return format!(
+                        "Some shortcuts are written in a form myTerm cannot remove; edit {} by hand.",
+                        path.display()
+                    );
+                }
+                self.config.keys.clear();
+                self.rebuild_keymap();
+                return "Saved; every shortcut is back to its default.".to_string();
+            }
             Change::Scrollback(lines) => {
                 (None, "scrollback", lines.to_string(), "applies to new tabs")
             }
@@ -550,7 +580,14 @@ impl App {
                     window.set_title(title);
                 }
             }
-            Change::DefaultTerminal(_) | Change::Colors(_) => {}
+            Change::Shortcut { command, chord } => {
+                let written = chord.clone().unwrap_or_else(|| "none".to_string());
+                self.config
+                    .keys
+                    .insert(command.name().to_string(), KeyBinding::One(written));
+                self.rebuild_keymap();
+            }
+            Change::DefaultTerminal(_) | Change::Colors(_) | Change::ResetShortcuts => {}
         }
         format!("Saved; {note}.")
     }

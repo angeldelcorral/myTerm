@@ -10,12 +10,13 @@ use std::sync::Arc;
 use crate::canvas::{Canvas, Clip, Fill, Label, Rgb, LINE};
 use crate::icon;
 use crate::renderer::{contrast_text, mix};
+use crate::shortcuts;
 use myterm_core::palette::parse_hex;
 use myterm_core::settings::{Control, Page, RowView, SettingsAction, SettingsKey, SettingsScreen};
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, OwnedDisplayHandle};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 const BACKGROUND: Rgb = (0x1e, 0x1e, 0x2e);
@@ -400,8 +401,33 @@ fn row_card(
                 frame.fill(right - swatch, middle(swatch), swatch, swatch, color);
             }
         }
-        Control::Button => {
-            let text = "Check now";
+        Control::Shortcut {
+            keys,
+            custom,
+            capturing,
+        } => {
+            let w = 190.0_f32.min(width * 0.4);
+            let x = right - w;
+            frame.fill(x, middle(32.0), w, 32.0, FIELD);
+            if *capturing {
+                frame.fill(x, middle(32.0) + 30.0, w, 2.0, ACCENT);
+            }
+            let (shown, tint) = match (*capturing, keys.as_str(), *custom) {
+                (true, ..) => ("Press the keys...", ACCENT),
+                (false, "unbound", _) => ("unbound", MUTED),
+                (false, _, true) => (keys.as_str(), ACCENT),
+                (false, _, false) => (keys.as_str(), TEXT),
+            };
+            frame.label(
+                shown,
+                x + 10.0,
+                centered(middle(32.0), 32.0, 13.0),
+                13.0,
+                tint,
+                false,
+            );
+        }
+        Control::Button(text) => {
             let w = measure(text, 14.0, true, false) + 32.0;
             let x = right - w;
             frame.fill(x, middle(32.0), w, 32.0, ACCENT);
@@ -555,6 +581,7 @@ pub struct SettingsWindow {
     pointer: (f32, f32),
     frame: Frame,
     scroll: f32,
+    modifiers: ModifiersState,
     /// A row to bring into view on the next frame, after a key moved to it.
     follow: Option<usize>,
 }
@@ -567,8 +594,8 @@ impl SettingsWindow {
     ) -> Result<Self, String> {
         let attributes = icon::apply(Window::default_attributes())
             .with_title("myTerm Settings")
-            .with_inner_size(LogicalSize::new(880.0, 680.0))
-            .with_min_inner_size(LogicalSize::new(640.0, 620.0));
+            .with_inner_size(LogicalSize::new(900.0, 680.0))
+            .with_min_inner_size(LogicalSize::new(760.0, 620.0));
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -584,6 +611,7 @@ impl SettingsWindow {
             pointer: (-1.0, -1.0),
             frame: Frame::default(),
             scroll: 0.0,
+            modifiers: ModifiersState::empty(),
             follow: None,
         };
         this.select_first_row();
@@ -662,6 +690,23 @@ impl SettingsWindow {
     fn key(&mut self, event: &KeyEvent) -> Outcome {
         if event.state != ElementState::Pressed {
             return Outcome::None;
+        }
+        if self.screen.is_capturing() {
+            if event.repeat {
+                return Outcome::None;
+            }
+            return match &event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    Outcome::Act(self.screen.press(SettingsKey::Escape))
+                }
+                Key::Named(NamedKey::Backspace) if self.modifiers.is_empty() => {
+                    Outcome::Act(self.screen.press(SettingsKey::Backspace))
+                }
+                key => match shortcuts::chord_of(key, self.modifiers) {
+                    Some(chord) => Outcome::Act(self.screen.capture(chord)),
+                    None => Outcome::None,
+                },
+            };
         }
         if self.screen.is_editing() {
             let key = match &event.logical_key {
@@ -742,6 +787,10 @@ impl SettingsWindow {
                 self.scroll -= lines;
                 self.hover = self.frame.hit_at(self.pointer);
                 Outcome::None
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                return Outcome::None;
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(event),
             WindowEvent::RedrawRequested => {
@@ -906,7 +955,7 @@ mod tests {
 
     #[test]
     fn the_colors_page_fits_the_smallest_window() {
-        let f = frame(Page::Colors, (640.0, 620.0));
+        let f = frame(Page::Colors, (760.0, 620.0));
         for fill in f.fills.iter().filter(|fill| fill.height == ROW_HEIGHT) {
             assert!(
                 fill.top + fill.height <= 620.0 - 36.0,
@@ -995,6 +1044,23 @@ mod tests {
         assert_eq!(scrolled(Page::Colors, size, 0.0, Some(first)).scroll, 0.0);
     }
 
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_keys_page_lists_a_row_per_command_with_its_shortcut_and_a_reset_button() {
+        let f = frame(Page::Keys, (900.0, 680.0));
+        for text in ["New tab", "Ctrl+Shift+T", "Reset all", "Shortcuts"] {
+            assert!(f.labels.iter().any(|l| l.text == text), "{text}");
+        }
+        let rows = f
+            .zones
+            .iter()
+            .filter(|z| matches!(z.hit, Hit::Row(_)))
+            .count();
+        assert_eq!(rows, 1 + myterm_core::keymap::Command::ALL.len());
+        // More rows than fit: the page scrolls.
+        assert!(scrolled(Page::Keys, (900.0, 680.0), 10_000.0, None).scroll > 0.0);
+    }
+
     #[test]
     fn the_about_page_shows_the_version_and_the_settings_file() {
         let f = frame(Page::About, (760.0, 520.0));
@@ -1004,9 +1070,9 @@ mod tests {
 
     #[test]
     fn a_narrow_window_keeps_every_card_inside_the_content_area() {
-        let f = frame(Page::Terminal, (560.0, 380.0));
+        let f = frame(Page::Terminal, (760.0, 380.0));
         for fill in f.fills.iter().filter(|fill| fill.height == ROW_HEIGHT) {
-            assert!(fill.left + fill.width <= 560.0 - MARGIN + 0.01);
+            assert!(fill.left + fill.width <= 760.0 - MARGIN + 0.01);
         }
     }
 }

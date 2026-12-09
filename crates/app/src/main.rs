@@ -173,6 +173,8 @@ impl App {
     fn init(&mut self, event_loop: &ActiveEventLoop) {
         let attributes = icon::apply(Window::default_attributes())
             .with_title(self.config.window.title.clone())
+            // Needed to see through it; opaque unless the opacity is lowered.
+            .with_transparent(true)
             .with_inner_size(LogicalSize::new(
                 self.config.window.width as f64,
                 self.config.window.height as f64,
@@ -193,6 +195,7 @@ impl App {
             display,
             &self.config.font,
             self.config.cursor.shape,
+            self.config.window.opacity,
             self.theme,
         ) {
             Ok(renderer) => renderer,
@@ -449,7 +452,7 @@ impl App {
     /// the line to show under the list.
     fn apply_change(&mut self, change: &Change) -> String {
         use myterm_core::config::toml_string;
-        let (table, key, raw, note) = match change {
+        let (table, key, raw, mut note) = match change {
             Change::Shell(shell) => (None, "shell", toml_string(shell), "applies to new tabs"),
             Change::FontFamily(name) => (
                 Some("font"),
@@ -550,7 +553,7 @@ impl App {
                 Some("window"),
                 "opacity",
                 (*percent as f32 / 100.0).to_string(),
-                "applies after a restart",
+                "applies now",
             ),
             Change::Scrollback(lines) => {
                 (None, "scrollback", lines.to_string(), "applies to new tabs")
@@ -628,7 +631,16 @@ impl App {
                 }
                 self.request_redraw();
             }
-            Change::Opacity(percent) => self.config.window.opacity = *percent as f32 / 100.0,
+            Change::Opacity(percent) => {
+                self.config.window.opacity = *percent as f32 / 100.0;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.set_opacity(self.config.window.opacity);
+                    if !renderer.supports_opacity() {
+                        note = "this system cannot draw a see-through window";
+                    }
+                }
+                self.request_redraw();
+            }
             Change::WindowWidth(px) => self.config.window.width = *px,
             Change::WindowHeight(px) => self.config.window.height = *px,
             Change::WindowTitle(title) => {

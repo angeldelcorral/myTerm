@@ -48,6 +48,9 @@ pub struct Rect {
     pub width: f32,
     pub height: f32,
     pub color: [f32; 3],
+    /// Written as is to the surface: with a premultiplied alpha mode the
+    /// color must already be multiplied by it.
+    pub alpha: f32,
 }
 
 /// The six vertices (two triangles) of `rect` in clip space, for a window
@@ -58,7 +61,8 @@ fn vertices(rect: Rect, window: (f32, f32)) -> [[f32; FLOATS_PER_VERTEX]; VERTIC
     let (l, r) = (x(rect.left), x(rect.left + rect.width));
     let (t, b) = (y(rect.top), y(rect.top + rect.height));
     let [cr, cg, cb] = rect.color;
-    let v = |px: f32, py: f32| [px, py, cr, cg, cb, 1.0];
+    let a = rect.alpha;
+    let v = |px: f32, py: f32| [px, py, cr, cg, cb, a];
     [v(l, t), v(r, t), v(l, b), v(l, b), v(r, t), v(r, b)]
 }
 
@@ -171,7 +175,18 @@ mod tests {
             width,
             height,
             color: RED,
+            alpha: 1.0,
         }
+    }
+
+    #[test]
+    fn every_vertex_carries_the_rectangles_alpha() {
+        let mut r = rect(0.0, 0.0, 10.0, 10.0);
+        r.alpha = 0.25;
+        assert!(vertices(r, (10.0, 10.0)).iter().all(|v| v[5] == 0.25));
+        assert!(vertices(rect(0.0, 0.0, 10.0, 10.0), (10.0, 10.0))
+            .iter()
+            .all(|v| v[5] == 1.0));
     }
 
     #[test]

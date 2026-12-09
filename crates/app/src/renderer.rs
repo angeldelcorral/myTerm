@@ -14,6 +14,7 @@ use glyphon::{
 };
 use myterm_core::config::{CursorShape, FontConfig, ThemeConfig};
 use myterm_core::{Attrs as CellAttrs, Color as CellColor, Grid};
+use wgpu::CompositeAlphaMode;
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, DeviceDescriptor, Instance, LoadOp,
     MultisampleState, Operations, PresentMode, RenderPassColorAttachment, RenderPassDescriptor,
@@ -175,6 +176,47 @@ pub struct Rule {
 /// How thick a [`Rule`] is for cells `cell_width` wide, in pixels.
 /// The line height ratios the renderer accepts; a hand-written value outside
 /// them would make the cells vanish or fill the window.
+/// Window opacity limits: below this a window is too faint to find.
+pub const MIN_OPACITY: f32 = 0.3;
+
+fn clamp_opacity(opacity: f32) -> f32 {
+    if opacity.is_finite() {
+        opacity.clamp(MIN_OPACITY, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// The alpha mode to ask the compositor for: one that respects the alpha
+/// channel when there is one, otherwise `Opaque` (no transparency).
+fn choose_alpha_mode(supported: &[CompositeAlphaMode]) -> CompositeAlphaMode {
+    [
+        CompositeAlphaMode::PreMultiplied,
+        CompositeAlphaMode::PostMultiplied,
+    ]
+    .into_iter()
+    .find(|mode| supported.contains(mode))
+    .unwrap_or(CompositeAlphaMode::Opaque)
+}
+
+/// The linear color to write for `rgb` drawn at `alpha`.
+///
+/// A premultiplied surface wants each channel already multiplied by the alpha,
+/// and the multiplication belongs in the encoded (sRGB) values the compositor
+/// reads, not in the linear ones the hardware encodes on write.
+fn surface_color(rgb: Rgb, alpha: f32, srgb: bool, mode: CompositeAlphaMode) -> [f32; 3] {
+    let premultiply = mode == CompositeAlphaMode::PreMultiplied;
+    let channel = |v: u8| {
+        let encoded = v as f64 / 255.0 * if premultiply { alpha as f64 } else { 1.0 };
+        if srgb {
+            srgb_decode(encoded) as f32
+        } else {
+            encoded as f32
+        }
+    };
+    [channel(rgb.0), channel(rgb.1), channel(rgb.2)]
+}
+
 fn clamp_line_height(ratio: f32) -> f32 {
     if ratio.is_finite() {
         ratio.clamp(1.0, 2.0)
@@ -260,6 +302,11 @@ pub struct Renderer {
     metrics: Metrics,
     cursor_shape: CursorShape,
     ligatures: bool,
+    /// How the compositor reads the surface's alpha; `Opaque` means a
+    /// transparent window is not available.
+    alpha_mode: CompositeAlphaMode,
+    /// How solid the window background is, `0.3..=1.0`.
+    opacity: f32,
     cell_width: f32,
     cell_height: f32,
     theme: Theme,
@@ -272,6 +319,7 @@ impl Renderer {
         display: OwnedDisplayHandle,
         font: &FontConfig,
         cursor_shape: CursorShape,
+        opacity: f32,
         theme: Theme,
     ) -> Result<Self, String> {
         let font_size = font.size;
@@ -316,6 +364,8 @@ impl Renderer {
             .get_default_config(&adapter, width, height)
             .ok_or_else(|| "surface is not supported by the selected adapter".to_string())?;
         config.present_mode = PresentMode::Fifo;
+        let alpha_mode = choose_alpha_mode(&surface.get_capabilities(&adapter).alpha_modes);
+        config.alpha_mode = alpha_mode;
         surface.configure(&device, &config);
 
         let mut font_system = FontSystem::new();
@@ -368,6 +418,8 @@ impl Renderer {
             metrics,
             cursor_shape,
             ligatures: font.ligatures,
+            alpha_mode,
+            opacity: clamp_opacity(opacity),
             cell_width,
             cell_height: metrics.line_height,
             theme,
@@ -398,6 +450,24 @@ impl Renderer {
     /// Recreate the swap chain after a lost or outdated surface.
     pub fn set_cursor_shape(&mut self, shape: CursorShape) {
         self.cursor_shape = shape;
+    }
+
+    /// Whether the window can be made see-through on this system.
+    pub fn supports_opacity(&self) -> bool {
+        self.alpha_mode != CompositeAlphaMode::Opaque
+    }
+
+    pub fn set_opacity(&mut self, opacity: f32) {
+        self.opacity = clamp_opacity(opacity);
+    }
+
+    /// The alpha the window background is drawn with.
+    fn background_alpha(&self) -> f32 {
+        if self.supports_opacity() {
+            self.opacity
+        } else {
+            1.0
+        }
     }
 
     pub fn set_ligatures(&mut self, on: bool) {
@@ -471,6 +541,9 @@ impl Renderer {
         let pad = self.padding();
         // Rectangles under the text: (left, top, width, height, color).
         let mut boxes: Vec<(f32, f32, f32, f32, Rgb)> = Vec::new();
+        // The active pane's background: drawn first, and see-through like the
+        // window behind it.
+        let mut grounds: Vec<(f32, f32, f32, f32, Rgb)> = Vec::new();
 
         for view in panes {
             let grid = view.grid;
@@ -503,7 +576,7 @@ impl Renderer {
                     }
                     let (width, height) = (right - left, bottom - top);
 
-                    boxes.push((left, top, width, height, ground));
+                    grounds.push((left, top, width, height, ground));
                     // As thick as the lines between panes.
                     let t = rule_thickness(cell_width);
                     for (l, tp, bw, bh) in [
@@ -687,6 +760,19 @@ impl Renderer {
                 run.fill?,
             ))
         });
+        let alpha = self.background_alpha();
+        let srgb = self.config.format.is_srgb();
+        let mode = self.alpha_mode;
+        let ground_fills = grounds
+            .iter()
+            .map(|&(left, top, width, height, rgb)| QuadRect {
+                left,
+                top,
+                width,
+                height,
+                color: surface_color(rgb, alpha, srgb, mode),
+                alpha,
+            });
         let fills: Vec<QuadRect> = boxes
             .iter()
             .copied()
@@ -714,24 +800,21 @@ impl Renderer {
                 width,
                 height,
                 color: [linear(r) as f32, linear(g) as f32, linear(b) as f32],
+                alpha: 1.0,
             })
             .collect();
+        let fills: Vec<QuadRect> = ground_fills.chain(fills).collect();
         self.quads
             .prepare(&self.queue, &fills, (window_w as f32, window_h as f32));
 
         let (r, g, b) = self.theme.background;
-        // Clear values are linear; an sRGB surface encodes them on write, so
-        // pass sRGB theme colors through the inverse transfer function.
-        let channel = if self.config.format.is_srgb() {
-            srgb_to_linear
-        } else {
-            |v: u8| v as f64 / 255.0
-        };
+        // Clear values are linear; an sRGB surface encodes them on write.
+        let [cr, cg, cb] = surface_color((r, g, b), alpha, srgb, mode);
         let clear = wgpu::Color {
-            r: channel(r),
-            g: channel(g),
-            b: channel(b),
-            a: 1.0,
+            r: cr as f64,
+            g: cg as f64,
+            b: cb as f64,
+            a: alpha as f64,
         };
 
         {
@@ -808,7 +891,11 @@ impl Renderer {
 
 /// Convert an 8-bit sRGB channel to linear light in `0.0..=1.0`.
 pub(crate) fn srgb_to_linear(value: u8) -> f64 {
-    let v = value as f64 / 255.0;
+    srgb_decode(value as f64 / 255.0)
+}
+
+/// An encoded sRGB channel in `0.0..=1.0` as linear light.
+fn srgb_decode(v: f64) -> f64 {
     if v <= 0.04045 {
         v / 12.92
     } else {
@@ -929,6 +1016,55 @@ pub(crate) fn should_retry(failed_frames: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::rule_thickness;
+
+    #[test]
+    fn transparency_is_asked_for_only_when_the_compositor_can_do_it() {
+        use super::{choose_alpha_mode, CompositeAlphaMode as M};
+        assert_eq!(choose_alpha_mode(&[M::Opaque]), M::Opaque);
+        assert_eq!(choose_alpha_mode(&[]), M::Opaque);
+        assert_eq!(
+            choose_alpha_mode(&[M::Opaque, M::PostMultiplied]),
+            M::PostMultiplied
+        );
+        assert_eq!(
+            choose_alpha_mode(&[M::Opaque, M::PostMultiplied, M::PreMultiplied]),
+            M::PreMultiplied,
+            "premultiplied is preferred"
+        );
+        assert_eq!(choose_alpha_mode(&[M::Inherit]), M::Opaque);
+    }
+
+    #[test]
+    fn a_premultiplied_color_is_scaled_in_encoded_space_and_a_post_multiplied_one_is_not() {
+        use super::{surface_color, CompositeAlphaMode as M};
+        let white = (255, 255, 255);
+        // Full alpha changes nothing, in either mode.
+        assert_eq!(surface_color(white, 1.0, true, M::PreMultiplied), [1.0; 3]);
+        // Half alpha on a non-sRGB surface is half of the encoded value.
+        let half = surface_color(white, 0.5, false, M::PreMultiplied);
+        assert!(half.iter().all(|c| (c - 0.5).abs() < 1e-6), "{half:?}");
+        // On an sRGB surface the encoded half is darker in linear light.
+        let linear_half = surface_color(white, 0.5, true, M::PreMultiplied);
+        assert!(
+            linear_half[0] > 0.21 && linear_half[0] < 0.22,
+            "{linear_half:?}"
+        );
+        // Post-multiplied: the compositor multiplies, so the color is as is.
+        assert_eq!(surface_color(white, 0.5, true, M::PostMultiplied), [1.0; 3]);
+        assert_eq!(
+            surface_color((0, 0, 0), 0.4, true, M::PreMultiplied),
+            [0.0; 3]
+        );
+    }
+
+    #[test]
+    fn opacity_stays_between_the_faintest_window_and_solid() {
+        use super::{clamp_opacity, MIN_OPACITY};
+        assert_eq!(clamp_opacity(0.8), 0.8);
+        assert_eq!(clamp_opacity(0.0), MIN_OPACITY);
+        assert_eq!(clamp_opacity(7.0), 1.0);
+        assert_eq!(clamp_opacity(f32::NAN), 1.0);
+    }
 
     #[test]
     fn a_bar_and_an_underline_are_thin_lines_inside_the_cell_and_a_block_is_a_glyph() {

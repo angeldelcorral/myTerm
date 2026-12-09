@@ -301,6 +301,7 @@ impl Canvas {
                 linear(fill.color.1) as f32,
                 linear(fill.color.2) as f32,
             ],
+            alpha: 1.0,
         };
         let fixed: Vec<QuadRect> = fills.iter().filter(|f| !f.scrolls).map(to_rect).collect();
         let scrolled: Vec<QuadRect> = fills.iter().filter(|f| f.scrolls).map(to_rect).collect();

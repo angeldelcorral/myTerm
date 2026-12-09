@@ -4,10 +4,7 @@
 //! [`Grid`]. The application feeds it keys (or a click on a row) and saves
 //! whatever [`SettingsAction::Save`] reports.
 
-use crate::cell::Attrs;
 use crate::config::Config;
-use crate::grid::Grid;
-use crate::overlay::{dim_attrs, title_attrs, write_line, ACCENT};
 use crate::themes::Theme;
 
 /// Smallest and largest font size the screen offers, in points.
@@ -153,14 +150,6 @@ impl Field {
             Field::BackgroundCheck | Field::CheckNow => Page::Updates,
         }
     }
-}
-
-/// A line of the screen below the header.
-enum Line {
-    Heading(&'static str),
-    Blank,
-    Field(usize),
-    Info(String),
 }
 
 /// The themes found on this machine, for the three theme rows.
@@ -395,50 +384,6 @@ impl SettingsScreen {
         &self.notice
     }
 
-    /// The screen's lines below the header, in order.
-    fn lines(&self) -> Vec<Line> {
-        let at = |field| {
-            self.rows
-                .iter()
-                .position(|r| r.field == field)
-                .map(Line::Field)
-        };
-        let mut lines = vec![Line::Heading("Terminal")];
-        lines.extend(
-            [
-                Field::Shell,
-                Field::FontFamily,
-                Field::FontSize,
-                Field::FontStyle,
-                Field::DefaultTerminal,
-            ]
-            .into_iter()
-            .filter_map(at),
-        );
-        lines.push(Line::Blank);
-        lines.push(Line::Heading("Shell themes"));
-        lines.extend(
-            [Field::ZshTheme, Field::BashTheme, Field::PoshTheme]
-                .into_iter()
-                .filter_map(at),
-        );
-        lines.push(Line::Blank);
-        lines.push(Line::Heading("Updates"));
-        lines.extend(
-            [Field::BackgroundCheck, Field::CheckNow]
-                .into_iter()
-                .filter_map(at),
-        );
-        lines.push(Line::Blank);
-        lines.push(Line::Heading("About"));
-        lines.push(Line::Info(format!("myTerm {}", self.version)));
-        lines.push(Line::Info(format!("Settings file: {}", self.config_path)));
-        lines
-    }
-
-    /// First screen row of [`SettingsScreen::lines`].
-    const TOP: usize = 3;
-
     pub fn press(&mut self, key: SettingsKey) -> SettingsAction {
         if let Some(buffer) = self.editing.as_mut() {
             return match key {
@@ -476,22 +421,6 @@ impl SettingsScreen {
             SettingsKey::Escape => SettingsAction::Close,
             SettingsKey::Backspace | SettingsKey::Char(_) => SettingsAction::None,
         }
-    }
-
-    /// A click on screen row `row`: select the setting there and use it as if
-    /// Enter were pressed (cycling a choice forward, toggling, or editing).
-    pub fn click(&mut self, row: usize) -> SettingsAction {
-        if self.editing.is_some() {
-            return SettingsAction::None;
-        }
-        let Some(Line::Field(index)) = row
-            .checked_sub(Self::TOP)
-            .and_then(|i| self.lines().into_iter().nth(i))
-        else {
-            return SettingsAction::None;
-        };
-        self.selected = index;
-        self.activate()
     }
 
     fn commit_text(&mut self, text: String) -> SettingsAction {
@@ -554,73 +483,6 @@ impl SettingsScreen {
             _ => SettingsAction::None,
         }
     }
-
-    /// The value shown for a row.
-    fn value_text(&self, index: usize) -> String {
-        match &self.rows[index].kind {
-            Kind::Choice { options, at } => {
-                let label = &options[*at].0;
-                if options.len() < 2 {
-                    format!("{label}  (none installed)")
-                } else {
-                    format!("\u{2039} {label} \u{203a}")
-                }
-            }
-            Kind::Text(text) => match (&self.editing, index == self.selected) {
-                (Some(buffer), true) => format!("{buffer}\u{2588}"),
-                _ => text.clone(),
-            },
-            Kind::Size(size) => format!("\u{2039} {size} \u{203a}"),
-            Kind::Toggle(on) => format!("\u{2039} {} \u{203a}", if *on { "on" } else { "off" }),
-            Kind::Button => "Enter".to_string(),
-        }
-    }
-
-    pub fn render(&self, cols: usize, rows: usize) -> Grid {
-        let (cols, rows) = (cols.max(1), rows.max(1));
-        let mut grid = Grid::new(cols, rows, 0);
-        let (title, dim, plain) = (title_attrs(), dim_attrs(), Attrs::default());
-        write_line(&mut grid, 0, "Settings", title);
-        write_line(&mut grid, 1, "Changes are saved as you make them.", dim);
-
-        for (offset, line) in self.lines().iter().enumerate() {
-            let row = Self::TOP + offset;
-            match line {
-                Line::Blank => {}
-                Line::Heading(text) => write_line(&mut grid, row, text, title),
-                Line::Info(text) => write_line(&mut grid, row, &format!("  {text}"), dim),
-                Line::Field(index) => {
-                    let selected = *index == self.selected;
-                    let marker = if selected { "> " } else { "  " };
-                    let text = format!(
-                        "{marker}{:<24}{}",
-                        self.rows[*index].label,
-                        self.value_text(*index)
-                    );
-                    let attrs = if selected {
-                        Attrs {
-                            fg: ACCENT,
-                            bold: true,
-                            ..Attrs::default()
-                        }
-                    } else {
-                        plain
-                    };
-                    write_line(&mut grid, row, &text, attrs);
-                }
-            }
-        }
-        if !self.notice.is_empty() && rows >= 3 {
-            write_line(&mut grid, rows - 2, &self.notice, dim);
-        }
-        let keys = if self.is_editing() {
-            "Enter  Save    Esc  Cancel"
-        } else {
-            "Up/Down  Select    Left/Right  Change    Enter  Edit    Esc  Close"
-        };
-        write_line(&mut grid, rows - 1, keys, dim);
-        grid
-    }
 }
 
 fn shell_name(shell: &str) -> &str {
@@ -661,10 +523,13 @@ mod tests {
 
     #[test]
     fn the_default_terminal_row_exists_only_when_asked_for() {
-        let plain = text(&screen().render(80, 30));
-        assert!(!plain.contains("Default terminal"));
-        let with = text(&screen().with_default_terminal(false).render(80, 30));
-        assert!(with.contains("Default terminal"));
+        let labels = |s: &SettingsScreen| {
+            s.rows_on(Page::Terminal)
+                .iter()
+                .any(|r| r.label == "Default terminal")
+        };
+        assert!(!labels(&screen()));
+        assert!(labels(&screen().with_default_terminal(false)));
     }
 
     #[test]
@@ -682,20 +547,6 @@ mod tests {
         );
     }
 
-    fn text(grid: &Grid) -> String {
-        grid.screen()
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|c| c.ch)
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
     fn go_to(s: &mut SettingsScreen, field: Field) {
         while s.rows[s.selected].field != field {
             s.press(SettingsKey::Down);
@@ -703,27 +554,14 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_lists_every_setting_and_the_about_section() {
-        let t = text(&screen().render(90, 30));
-        for want in [
-            "Settings",
-            "Shell",
-            "zsh",
-            "Font",
-            "Font size",
-            "14",
-            "Bold text",
-            "oh-my-zsh theme",
-            "oh-my-bash theme",
-            "oh-my-posh theme",
-            "Check at startup",
-            "Check for updates now",
-            "About",
-            "myTerm 0.5.0",
-            "/home/u/.config/myterm/config.toml",
-        ] {
-            assert!(t.contains(want), "missing {want:?}:\n{t}");
-        }
+    fn the_about_page_reports_the_version_and_the_file() {
+        assert_eq!(
+            screen().about(),
+            (
+                "myTerm 0.5.0".to_string(),
+                "/home/u/.config/myterm/config.toml".to_string()
+            )
+        );
     }
 
     #[test]
@@ -790,7 +628,10 @@ mod tests {
         for c in "Fira Code".chars() {
             s.press(SettingsKey::Char(c));
         }
-        assert!(text(&s.render(90, 30)).contains("Fira Code\u{2588}"));
+        assert!(matches!(
+            &s.rows_on(Page::Terminal)[1].control,
+            Control::Text { text, editing: true } if text == "Fira Code"
+        ));
         assert_eq!(
             s.press(SettingsKey::Enter),
             SettingsAction::Save(Change::FontFamily("Fira Code".into()))
@@ -854,7 +695,10 @@ mod tests {
         let mut s = screen();
         go_to(&mut s, Field::BashTheme);
         assert_eq!(s.press(SettingsKey::Right), SettingsAction::None);
-        assert!(text(&s.render(90, 30)).contains("none installed"));
+        assert!(matches!(
+            &s.rows_on(Page::ShellThemes)[1].control,
+            Control::Choice { count: 1, .. }
+        ));
     }
 
     #[test]
@@ -862,7 +706,10 @@ mod tests {
         let mut config = Config::default();
         config.shell_integration.zsh_theme = Some("my-own".into());
         let s = SettingsScreen::new(&config, &[], &Themes::default(), "0.5.0", "c.toml");
-        assert!(text(&s.render(90, 30)).contains("my-own"));
+        assert!(matches!(
+            &s.rows_on(Page::ShellThemes)[0].control,
+            Control::Choice { label, .. } if label == "my-own"
+        ));
     }
 
     #[test]
@@ -923,26 +770,10 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_row_selects_and_uses_it_and_other_lines_do_nothing() {
+    fn the_notice_is_kept_until_replaced() {
         let mut s = screen();
-        // Rows: 3 "Terminal" heading, 4 Shell, 5 Font, 6 Size.
-        assert_eq!(s.click(6), SettingsAction::Save(Change::FontSize(15.0)));
-        assert_eq!(s.click(3), SettingsAction::None, "a heading");
-        assert_eq!(s.click(0), SettingsAction::None, "the header");
-        assert_eq!(s.click(200), SettingsAction::None, "below the list");
-        assert_eq!(
-            s.click(4),
-            SettingsAction::Save(Change::Shell("/bin/bash".into()))
-        );
-    }
-
-    #[test]
-    fn the_notice_and_keys_show_at_the_bottom() {
-        let mut s = screen();
+        assert_eq!(s.notice(), "");
         s.set_notice("Saved.");
-        let t = text(&s.render(90, 30));
-        let lines: Vec<&str> = t.lines().collect();
-        assert_eq!(lines[28], "Saved.");
-        assert!(lines[29].contains("Esc  Close"));
+        assert_eq!(s.notice(), "Saved.");
     }
 }

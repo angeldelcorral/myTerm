@@ -258,6 +258,17 @@ fn row_card(
         Control::Choice { label, count } => {
             stepper(frame, row.index, label, *count >= 2, right, top, measure);
         }
+        Control::Count { value, unit } => {
+            stepper(
+                frame,
+                row.index,
+                &format!("{value} {unit}"),
+                true,
+                right,
+                top,
+                measure,
+            );
+        }
         Control::Size(size) => {
             stepper(
                 frame,
@@ -731,7 +742,7 @@ mod tests {
     #[test]
     fn every_row_of_the_page_gets_a_card_label_and_a_zone() {
         let f = frame(Page::Terminal, (760.0, 520.0));
-        for label in ["Shell", "Font", "Font size", "Bold text"] {
+        for label in ["Shell", "Font", "Font size", "Bold text", "Scrollback"] {
             assert!(f.labels.iter().any(|l| l.text == label), "{label}");
         }
         let rows = f
@@ -739,7 +750,7 @@ mod tests {
             .iter()
             .filter(|z| matches!(z.hit, Hit::Row(_)))
             .count();
-        assert_eq!(rows, 4);
+        assert_eq!(rows, 5);
     }
 
     #[test]

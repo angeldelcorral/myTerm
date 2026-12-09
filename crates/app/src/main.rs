@@ -492,6 +492,27 @@ impl App {
                 self.request_redraw();
                 return "Saved; the terminal uses the new colors now.".to_string();
             }
+            Change::Scrollback(lines) => {
+                (None, "scrollback", lines.to_string(), "applies to new tabs")
+            }
+            Change::WindowWidth(px) => (
+                Some("window"),
+                "width",
+                px.to_string(),
+                "applies at the next start",
+            ),
+            Change::WindowHeight(px) => (
+                Some("window"),
+                "height",
+                px.to_string(),
+                "applies at the next start",
+            ),
+            Change::WindowTitle(title) => (
+                Some("window"),
+                "title",
+                toml_string(title),
+                "the title changed now",
+            ),
             Change::DefaultTerminal(on) => {
                 return match set_default_terminal(*on) {
                     Ok(()) if *on => "Saved; myTerm is now the default terminal.".to_string(),
@@ -520,6 +541,15 @@ impl App {
             Change::BashTheme(name) => self.config.shell_integration.oh_my_bash_theme = theme(name),
             Change::PoshTheme(name) => self.config.shell_integration.oh_my_posh_theme = theme(name),
             Change::UpdateCheck(on) => self.config.update.check = *on,
+            Change::Scrollback(lines) => self.config.scrollback = *lines as usize,
+            Change::WindowWidth(px) => self.config.window.width = *px,
+            Change::WindowHeight(px) => self.config.window.height = *px,
+            Change::WindowTitle(title) => {
+                self.config.window.title = title.clone();
+                if let Some(window) = &self.window {
+                    window.set_title(title);
+                }
+            }
             Change::DefaultTerminal(_) | Change::Colors(_) => {}
         }
         format!("Saved; {note}.")

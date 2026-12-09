@@ -11,6 +11,8 @@ use crate::themes::Theme;
 /// Smallest and largest font size the screen offers, in points.
 pub const MIN_FONT_SIZE: f32 = 8.0;
 pub const MAX_FONT_SIZE: f32 = 40.0;
+/// Most scrollback lines the settings offer.
+pub const MAX_SCROLLBACK: u32 = 100_000;
 
 /// A setting the user changed, to be written to the config file.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +25,11 @@ pub enum Change {
     BashTheme(String),
     PoshTheme(String),
     UpdateCheck(bool),
+    /// Lines of scrollback kept per pane.
+    Scrollback(u32),
+    WindowWidth(u32),
+    WindowHeight(u32),
+    WindowTitle(String),
     /// One or more `[theme]` colors, each as `#rrggbb` (empty selection text
     /// means automatic contrast).
     Colors(Vec<(ThemeKey, String)>),
@@ -65,6 +72,10 @@ enum Field {
     CheckNow,
     ColorPreset,
     Color(ThemeKey),
+    Scrollback,
+    WindowWidth,
+    WindowHeight,
+    WindowTitle,
 }
 
 /// What each row looks like and how it reacts.
@@ -77,6 +88,14 @@ enum Kind {
     /// Free text, edited after Enter.
     Text(String),
     Size(f32),
+    /// A whole number moved in steps within a range.
+    Count {
+        value: u32,
+        step: u32,
+        min: u32,
+        max: u32,
+        unit: &'static str,
+    },
     Toggle(bool),
     Button,
     /// A `#rrggbb` color; empty means automatic.
@@ -94,6 +113,7 @@ struct Row {
 pub enum Page {
     Terminal,
     Colors,
+    Window,
     ShellThemes,
     Updates,
     About,
@@ -101,9 +121,10 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 6] = [
         Page::Terminal,
         Page::Colors,
+        Page::Window,
         Page::ShellThemes,
         Page::Updates,
         Page::About,
@@ -113,6 +134,7 @@ impl Page {
         match self {
             Page::Terminal => "Terminal",
             Page::Colors => "Colors",
+            Page::Window => "Window",
             Page::ShellThemes => "Shell themes",
             Page::Updates => "Updates",
             Page::About => "About",
@@ -135,6 +157,11 @@ pub enum Control {
         editing: bool,
     },
     Size(f32),
+    /// A whole number with its unit, moved with the arrows.
+    Count {
+        value: u32,
+        unit: &'static str,
+    },
     Button,
     /// A color: `value` is the `#rrggbb` shown (or the text being typed), empty
     /// meaning automatic.
@@ -162,7 +189,9 @@ impl Field {
             | Field::FontFamily
             | Field::FontSize
             | Field::FontStyle
-            | Field::DefaultTerminal => Page::Terminal,
+            | Field::DefaultTerminal
+            | Field::Scrollback => Page::Terminal,
+            Field::WindowWidth | Field::WindowHeight | Field::WindowTitle => Page::Window,
             Field::ZshTheme | Field::BashTheme | Field::PoshTheme => Page::ShellThemes,
             Field::BackgroundCheck | Field::CheckNow => Page::Updates,
             Field::ColorPreset | Field::Color(_) => Page::Colors,
@@ -177,6 +206,10 @@ impl Field {
             Field::FontSize => 2,
             Field::FontStyle => 3,
             Field::DefaultTerminal => 4,
+            Field::Scrollback => 5,
+            Field::WindowTitle => 40,
+            Field::WindowWidth => 41,
+            Field::WindowHeight => 42,
             Field::ColorPreset => 5,
             Field::Color(key) => 6 + ThemeKey::ALL.iter().position(|k| *k == key).unwrap_or(0),
             Field::ZshTheme => 20,
@@ -316,6 +349,44 @@ impl SettingsScreen {
                 kind: Kind::Button,
             },
             Row {
+                field: Field::Scrollback,
+                label: "Scrollback",
+                kind: Kind::Count {
+                    value: config.scrollback.min(MAX_SCROLLBACK as usize) as u32,
+                    step: 1000,
+                    min: 0,
+                    max: MAX_SCROLLBACK,
+                    unit: "lines",
+                },
+            },
+            Row {
+                field: Field::WindowTitle,
+                label: "Title",
+                kind: Kind::Text(config.window.title.clone()),
+            },
+            Row {
+                field: Field::WindowWidth,
+                label: "Width",
+                kind: Kind::Count {
+                    value: config.window.width,
+                    step: 40,
+                    min: 320,
+                    max: 7680,
+                    unit: "px",
+                },
+            },
+            Row {
+                field: Field::WindowHeight,
+                label: "Height",
+                kind: Kind::Count {
+                    value: config.window.height,
+                    step: 40,
+                    min: 200,
+                    max: 4320,
+                    unit: "px",
+                },
+            },
+            Row {
                 field: Field::ColorPreset,
                 label: "Preset",
                 kind: preset_kind(&config.theme),
@@ -391,6 +462,10 @@ impl SettingsScreen {
                 editing: self.editing.is_some() && index == self.selected,
             },
             Kind::Size(size) => Control::Size(*size),
+            Kind::Count { value, unit, .. } => Control::Count {
+                value: *value,
+                unit,
+            },
             Kind::Button => Control::Button,
             Kind::Color(value) => Control::Color {
                 value: match (&self.editing, index == self.selected) {
@@ -492,6 +567,10 @@ impl SettingsScreen {
                 row.kind = Kind::Text(text.clone());
                 SettingsAction::Save(Change::FontFamily(text))
             }
+            Field::WindowTitle => {
+                row.kind = Kind::Text(text.clone());
+                SettingsAction::Save(Change::WindowTitle(text))
+            }
             _ => SettingsAction::None,
         }
     }
@@ -577,7 +656,9 @@ impl SettingsScreen {
                 SettingsAction::None
             }
             Kind::Button => SettingsAction::CheckUpdates,
-            Kind::Choice { .. } | Kind::Toggle(_) | Kind::Size(_) => self.step(1),
+            Kind::Choice { .. } | Kind::Toggle(_) | Kind::Size(_) | Kind::Count { .. } => {
+                self.step(1)
+            }
         }
     }
 
@@ -600,6 +681,25 @@ impl SettingsScreen {
                     Field::ZshTheme => Change::ZshTheme(value),
                     Field::BashTheme => Change::BashTheme(value),
                     _ => Change::PoshTheme(value),
+                })
+            }
+            (
+                Kind::Count {
+                    value,
+                    step,
+                    min,
+                    max,
+                    ..
+                },
+                field,
+            ) => {
+                let moved = (*value as i64 + direction as i64 * *step as i64)
+                    .clamp(*min as i64, *max as i64) as u32;
+                *value = moved;
+                SettingsAction::Save(match field {
+                    Field::Scrollback => Change::Scrollback(moved),
+                    Field::WindowWidth => Change::WindowWidth(moved),
+                    _ => Change::WindowHeight(moved),
                 })
             }
             (Kind::Size(size), _) => {
@@ -863,7 +963,8 @@ mod tests {
                 "Font",
                 "Font size",
                 "Bold text",
-                "Default terminal"
+                "Default terminal",
+                "Scrollback"
             ]
         );
         assert_eq!(
@@ -877,6 +978,7 @@ mod tests {
                 "Selection text"
             ]
         );
+        assert_eq!(labels(Page::Window), ["Title", "Width", "Height"]);
         assert_eq!(
             labels(Page::ShellThemes),
             ["oh-my-zsh theme", "oh-my-bash theme", "oh-my-posh theme"]
@@ -887,7 +989,7 @@ mod tests {
         );
         assert!(labels(Page::About).is_empty());
         let total: usize = Page::ALL.iter().map(|p| screen.rows_on(*p).len()).sum();
-        assert_eq!(total, 16);
+        assert_eq!(total, 20);
     }
 
     #[test]
@@ -1010,6 +1112,83 @@ mod tests {
             &s.rows_on(Page::Colors)[0].control,
             Control::Choice { label, .. } if label == PRESETS[0].name
         ));
+    }
+
+    fn count_of(s: &SettingsScreen, page: Page, label: &str) -> (usize, u32) {
+        let row = s
+            .rows_on(page)
+            .into_iter()
+            .find(|r| r.label == label)
+            .unwrap();
+        match row.control {
+            Control::Count { value, .. } => (row.index, value),
+            other => panic!("not a count: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scrollback_moves_by_a_thousand_and_stays_in_range() {
+        let mut s = screen();
+        let (index, start) = count_of(&s, Page::Terminal, "Scrollback");
+        assert_eq!(start, 10_000, "the default");
+        assert_eq!(
+            s.adjust_row(index, 1),
+            SettingsAction::Save(Change::Scrollback(11_000))
+        );
+        for _ in 0..200 {
+            s.adjust_row(index, 1);
+        }
+        assert_eq!(count_of(&s, Page::Terminal, "Scrollback").1, MAX_SCROLLBACK);
+        for _ in 0..200 {
+            s.adjust_row(index, -1);
+        }
+        assert_eq!(count_of(&s, Page::Terminal, "Scrollback").1, 0);
+        assert_eq!(
+            s.activate_row(index),
+            SettingsAction::Save(Change::Scrollback(1000)),
+            "a click moves it forward"
+        );
+    }
+
+    #[test]
+    fn the_window_size_steps_by_forty_within_limits() {
+        let mut s = screen();
+        let (width, w) = count_of(&s, Page::Window, "Width");
+        let (height, h) = count_of(&s, Page::Window, "Height");
+        assert_eq!(
+            s.adjust_row(width, 1),
+            SettingsAction::Save(Change::WindowWidth(w + 40))
+        );
+        assert_eq!(
+            s.adjust_row(height, -1),
+            SettingsAction::Save(Change::WindowHeight(h - 40))
+        );
+        for _ in 0..500 {
+            s.adjust_row(height, -1);
+        }
+        assert_eq!(count_of(&s, Page::Window, "Height").1, 200);
+    }
+
+    #[test]
+    fn the_window_title_is_typed_and_an_empty_one_is_not_saved() {
+        let mut s = screen();
+        let title = s.rows_on(Page::Window)[0].index;
+        assert_eq!(s.activate_row(title), SettingsAction::None);
+        for _ in 0..20 {
+            s.press(SettingsKey::Backspace);
+        }
+        assert_eq!(s.press(SettingsKey::Enter), SettingsAction::None, "empty");
+        s.activate_row(title);
+        for _ in 0..20 {
+            s.press(SettingsKey::Backspace);
+        }
+        for c in "work".chars() {
+            s.press(SettingsKey::Char(c));
+        }
+        assert_eq!(
+            s.press(SettingsKey::Enter),
+            SettingsAction::Save(Change::WindowTitle("work".into()))
+        );
     }
 
     #[test]

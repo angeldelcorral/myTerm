@@ -34,6 +34,7 @@ pub struct Config {
     pub font: FontConfig,
     pub window: WindowConfig,
     pub theme: ThemeConfig,
+    pub cursor: CursorConfig,
     pub update: UpdateConfig,
     /// Keyboard shortcut overrides by command name; see [`crate::keymap`].
     pub keys: BTreeMap<String, KeyBinding>,
@@ -61,6 +62,55 @@ pub struct FontConfig {
     pub size: f32,
     /// Draw all text in bold weight.
     pub bold: bool,
+    /// Height of a line as a multiple of the font size.
+    pub line_height: f32,
+    /// Join letter pairs like `->` or `!=` into one symbol when the font has
+    /// such ligatures.
+    pub ligatures: bool,
+}
+
+/// What the cursor looks like.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorShape {
+    /// A filled cell.
+    #[default]
+    Block,
+    /// A thin vertical line at the left of the cell.
+    Bar,
+    /// A thin line under the cell.
+    Underline,
+}
+
+impl CursorShape {
+    pub const ALL: [CursorShape; 3] =
+        [CursorShape::Block, CursorShape::Bar, CursorShape::Underline];
+
+    /// The name used in `config.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            CursorShape::Block => "block",
+            CursorShape::Bar => "bar",
+            CursorShape::Underline => "underline",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CursorConfig {
+    pub shape: CursorShape,
+    /// Blink the cursor while the terminal is idle.
+    pub blink: bool,
+}
+
+impl Default for CursorConfig {
+    fn default() -> Self {
+        Self {
+            shape: CursorShape::Block,
+            blink: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -69,6 +119,9 @@ pub struct WindowConfig {
     pub width: u32,
     pub height: u32,
     pub title: String,
+    /// How solid the window background is, from `0.3` to `1.0`. Text stays
+    /// solid. Needs a compositor that supports transparency.
+    pub opacity: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -112,6 +165,7 @@ impl Default for Config {
             font: FontConfig::default(),
             window: WindowConfig::default(),
             theme: ThemeConfig::default(),
+            cursor: CursorConfig::default(),
             update: UpdateConfig::default(),
             keys: BTreeMap::new(),
         }
@@ -124,6 +178,8 @@ impl Default for FontConfig {
             family: "JetBrainsMono Nerd Font".to_string(),
             size: 14.0,
             bold: false,
+            line_height: 1.3,
+            ligatures: true,
         }
     }
 }
@@ -134,6 +190,7 @@ impl Default for WindowConfig {
             width: 1024,
             height: 640,
             title: "myTerm".to_string(),
+            opacity: 1.0,
         }
     }
 }
@@ -978,6 +1035,27 @@ mod tests {
         assert!(matches!(result, Err(ConfigError::Parse(_))), "{result:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cursor_text_and_opacity_settings_have_defaults_and_can_be_written() {
+        let defaults = Config::default();
+        assert_eq!(defaults.cursor.shape, CursorShape::Block);
+        assert!(!defaults.cursor.blink);
+        assert_eq!(defaults.font.line_height, 1.3);
+        assert!(defaults.font.ligatures);
+        assert_eq!(defaults.window.opacity, 1.0);
+        let config = Config::load_from_str(
+            "[cursor]\nshape = \"underline\"\nblink = true\n[font]\nline_height = 1.5\nligatures = false\n[window]\nopacity = 0.8\n",
+        )
+        .unwrap();
+        assert_eq!(config.cursor.shape, CursorShape::Underline);
+        assert!(config.cursor.blink);
+        assert_eq!(config.font.line_height, 1.5);
+        assert!(!config.font.ligatures);
+        assert_eq!(config.window.opacity, 0.8);
+        assert_eq!(config.font.family, defaults.font.family, "the rest is kept");
+        assert!(Config::load_from_str("[cursor]\nshape = \"star\"\n").is_err());
     }
 
     #[test]

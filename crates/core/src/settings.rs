@@ -183,9 +183,13 @@ impl Page {
 pub enum Control {
     Toggle(bool),
     /// One of several values; `count` below 2 means there is nothing to pick.
+    ///
+    /// `list` is set when the values are too many to cycle through: the window
+    /// shows them as a list to pick from (see [`SettingsScreen::choices`]).
     Choice {
         label: String,
         count: usize,
+        list: bool,
     },
     /// Free text; `editing` while the user is typing into it.
     Text {
@@ -301,6 +305,29 @@ pub struct SettingsScreen {
     config_path: String,
 }
 
+/// Choices with more values than this are picked from a list, not cycled.
+const LIST_FROM: usize = 5;
+
+/// The value that asks for the system's own monospace font.
+const SYSTEM_MONOSPACE: &str = "monospace";
+
+/// The change that picking `value` on the row `field` makes.
+fn choice_change(field: Field, value: String) -> Change {
+    match field {
+        Field::Shell => Change::Shell(value),
+        Field::FontFamily => Change::FontFamily(value),
+        Field::ZshTheme => Change::ZshTheme(value),
+        Field::BashTheme => Change::BashTheme(value),
+        Field::CursorShape => Change::CursorShape(
+            CursorShape::ALL
+                .into_iter()
+                .find(|s| s.name() == value)
+                .unwrap_or_default(),
+        ),
+        _ => Change::PoshTheme(value),
+    }
+}
+
 /// The option to show for `current`, adding it when it is not in the list so a
 /// value the user wrote by hand is never lost.
 fn choice(mut options: Vec<(String, String)>, current: &str) -> Kind {
@@ -359,6 +386,7 @@ impl SettingsScreen {
     pub fn new(
         config: &Config,
         shells: &[String],
+        fonts: &[String],
         themes: &Themes,
         version: &str,
         config_path: &str,
@@ -368,6 +396,19 @@ impl SettingsScreen {
             .iter()
             .map(|s| (shell_name(s).to_string(), s.clone()))
             .collect();
+        let mut font_options = vec![("System monospace".to_string(), SYSTEM_MONOSPACE.to_string())];
+        font_options.extend(
+            fonts
+                .iter()
+                .filter(|name| !name.eq_ignore_ascii_case(SYSTEM_MONOSPACE))
+                .map(|name| (name.clone(), name.clone())),
+        );
+        let font = config.font.family.trim();
+        let font = if font.is_empty() {
+            SYSTEM_MONOSPACE
+        } else {
+            font
+        };
         let current = |theme: &Option<String>| theme.clone().unwrap_or_default();
         let integration = &config.shell_integration;
         let mac = cfg!(target_os = "macos");
@@ -381,7 +422,7 @@ impl SettingsScreen {
             Row {
                 field: Field::FontFamily,
                 label: "Font",
-                kind: Kind::Text(config.font.family.clone()),
+                kind: choice(font_options, font),
             },
             Row {
                 field: Field::FontSize,
@@ -630,12 +671,45 @@ impl SettingsScreen {
         rows
     }
 
+    /// The values of a choice row, as labels, and the one in use.
+    pub fn choices(&self, index: usize) -> Option<(Vec<String>, usize)> {
+        match &self.rows.get(index)?.kind {
+            Kind::Choice { options, at } => Some((
+                options.iter().map(|(label, _)| label.clone()).collect(),
+                *at,
+            )),
+            _ => None,
+        }
+    }
+
+    /// Pick the value at `option` on a choice row. A value already in use or a
+    /// row that is not a plain choice does nothing.
+    pub fn pick(&mut self, index: usize, option: usize) -> SettingsAction {
+        let Some(row) = self.rows.get_mut(index) else {
+            return SettingsAction::None;
+        };
+        if row.field == Field::ColorPreset {
+            return SettingsAction::None;
+        }
+        let field = row.field;
+        let value = match &mut row.kind {
+            Kind::Choice { options, at } if option < options.len() && option != *at => {
+                *at = option;
+                options[option].1.clone()
+            }
+            _ => return SettingsAction::None,
+        };
+        self.selected = index;
+        SettingsAction::Save(choice_change(field, value))
+    }
+
     fn control_of(&self, index: usize) -> Control {
         match &self.rows[index].kind {
             Kind::Toggle(on) => Control::Toggle(*on),
             Kind::Choice { options, at } => Control::Choice {
                 label: options[*at].0.clone(),
                 count: options.len(),
+                list: options.len() > LIST_FROM && self.rows[index].field != Field::ColorPreset,
             },
             Kind::Text(text) => Control::Text {
                 text: match (&self.editing, index == self.selected) {
@@ -771,10 +845,6 @@ impl SettingsScreen {
             return SettingsAction::None;
         }
         match row.field {
-            Field::FontFamily => {
-                row.kind = Kind::Text(text.clone());
-                SettingsAction::Save(Change::FontFamily(text))
-            }
             Field::WindowTitle => {
                 row.kind = Kind::Text(text.clone());
                 SettingsAction::Save(Change::WindowTitle(text))
@@ -895,19 +965,7 @@ impl SettingsScreen {
                 }
                 let len = options.len() as i32;
                 *at = (*at as i32 + direction).rem_euclid(len) as usize;
-                let value = options[*at].1.clone();
-                SettingsAction::Save(match field {
-                    Field::Shell => Change::Shell(value),
-                    Field::ZshTheme => Change::ZshTheme(value),
-                    Field::BashTheme => Change::BashTheme(value),
-                    Field::CursorShape => Change::CursorShape(
-                        CursorShape::ALL
-                            .into_iter()
-                            .find(|s| s.name() == value)
-                            .unwrap_or_default(),
-                    ),
-                    _ => Change::PoshTheme(value),
-                })
+                SettingsAction::Save(choice_change(field, options[*at].1.clone()))
             }
             (
                 Kind::Count {
@@ -979,6 +1037,7 @@ mod tests {
         SettingsScreen::new(
             &config,
             &shells,
+            &["Fira Code".to_string(), "JetBrains Mono".to_string()],
             &themes,
             "0.5.0",
             "/home/u/.config/myterm/config.toml",
@@ -1052,7 +1111,7 @@ mod tests {
             ..Config::default()
         };
         let shells = ["bash".to_string(), "zsh".to_string()];
-        let mut s = SettingsScreen::new(&config, &shells, &Themes::default(), "1", "c");
+        let mut s = SettingsScreen::new(&config, &shells, &[], &Themes::default(), "1", "c");
         assert_eq!(
             s.press(SettingsKey::Right),
             SettingsAction::Save(Change::Shell("bash".into()))
@@ -1081,32 +1140,94 @@ mod tests {
     }
 
     #[test]
-    fn the_font_family_is_typed_then_saved_with_enter() {
+    fn the_font_is_chosen_from_the_installed_fonts_with_the_system_one_first() {
         let mut s = screen();
-        go_to(&mut s, Field::FontFamily);
-        assert_eq!(s.press(SettingsKey::Enter), SettingsAction::None);
-        assert!(s.is_editing());
-        for _ in 0.."JetBrainsMono Nerd Font".len() {
-            s.press(SettingsKey::Backspace);
-        }
-        for c in "Fira Code".chars() {
-            s.press(SettingsKey::Char(c));
-        }
-        assert!(matches!(
-            &s.rows_on(Page::Text)[0].control,
-            Control::Text { text, editing: true } if text == "Fira Code"
-        ));
+        let font = s
+            .rows_on(Page::Text)
+            .into_iter()
+            .find(|r| r.label == "Font")
+            .unwrap();
+        // The config names a font that is not installed: it stays selectable.
+        assert!(matches!(&font.control, Control::Choice { count: 4, .. }));
+        let (labels, at) = s.choices(font.index).unwrap();
         assert_eq!(
-            s.press(SettingsKey::Enter),
+            labels,
+            [
+                "System monospace",
+                "Fira Code",
+                "JetBrains Mono",
+                "JetBrainsMono Nerd Font"
+            ]
+        );
+        assert_eq!(at, 3);
+        assert_eq!(
+            s.pick(font.index, 1),
             SettingsAction::Save(Change::FontFamily("Fira Code".into()))
         );
-        assert!(!s.is_editing());
+        assert_eq!(
+            s.pick(font.index, 0),
+            SettingsAction::Save(Change::FontFamily("monospace".into()))
+        );
+        assert_eq!(
+            s.pick(font.index, 0),
+            SettingsAction::None,
+            "already in use"
+        );
+        assert_eq!(s.pick(font.index, 99), SettingsAction::None, "out of range");
+    }
+
+    #[test]
+    fn a_long_choice_is_a_list_and_a_short_one_still_cycles() {
+        let fonts: Vec<String> = (0..8).map(|n| format!("Mono {n}")).collect();
+        let config = Config::default();
+        let mut s = SettingsScreen::new(&config, &[], &fonts, &Themes::default(), "1", "c");
+        let font = row_of(&s, Page::Text, "Font");
+        assert!(matches!(font.control, Control::Choice { list: true, .. }));
+        assert!(matches!(
+            row_of(&s, Page::Cursor, "Shape").control,
+            Control::Choice { list: false, .. }
+        ));
+        assert!(matches!(
+            row_of(&s, Page::Colors, "Preset").control,
+            Control::Choice { list: false, .. }
+        ));
+        assert_eq!(
+            s.pick(row_of(&s, Page::Colors, "Preset").index, 1),
+            SettingsAction::None
+        );
+        let shape = row_of(&s, Page::Cursor, "Shape").index;
+        assert_eq!(
+            s.pick(shape, 1),
+            SettingsAction::Save(Change::CursorShape(CursorShape::Bar))
+        );
+    }
+
+    #[test]
+    fn the_default_font_is_the_system_monospace_entry() {
+        let config = Config {
+            font: crate::config::FontConfig {
+                family: "monospace".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let s = SettingsScreen::new(
+            &config,
+            &[],
+            &["Fira Code".to_string()],
+            &Themes::default(),
+            "1",
+            "c",
+        );
+        let font = row_of(&s, Page::Text, "Font");
+        let (labels, at) = s.choices(font.index).unwrap();
+        assert_eq!(labels[at], "System monospace");
     }
 
     #[test]
     fn escape_cancels_an_edit_and_an_empty_name_is_not_saved() {
         let mut s = screen();
-        go_to(&mut s, Field::FontFamily);
+        go_to(&mut s, Field::WindowTitle);
         s.press(SettingsKey::Enter);
         s.press(SettingsKey::Char('x'));
         assert_eq!(s.press(SettingsKey::Escape), SettingsAction::None);
@@ -1169,7 +1290,7 @@ mod tests {
     fn a_value_written_by_hand_is_kept_as_an_option() {
         let mut config = Config::default();
         config.shell_integration.zsh_theme = Some("my-own".into());
-        let s = SettingsScreen::new(&config, &[], &Themes::default(), "0.5.0", "c.toml");
+        let s = SettingsScreen::new(&config, &[], &[], &Themes::default(), "0.5.0", "c.toml");
         assert!(matches!(
             &s.rows_on(Page::ShellThemes)[0].control,
             Control::Choice { label, .. } if label == "my-own"
@@ -1240,8 +1361,8 @@ mod tests {
             SettingsAction::Save(Change::FontSize(13.0))
         );
         assert!(screen.rows_on(Page::Text)[1].selected);
-        let font = screen.rows_on(Page::Text)[0].index;
-        assert_eq!(screen.activate_row(font), SettingsAction::None);
+        let title = row_of(&screen, Page::Window, "Title").index;
+        assert_eq!(screen.activate_row(title), SettingsAction::None);
         assert!(screen.is_editing(), "a text row starts editing");
         assert_eq!(
             screen.activate_row(bold),
@@ -1537,7 +1658,9 @@ mod tests {
     fn the_cursor_shape_cycles_through_the_three_shapes_and_blink_toggles() {
         let mut s = screen();
         let shape = row_of(&s, Page::Cursor, "Shape");
-        assert!(matches!(&shape.control, Control::Choice { label, count: 3 } if label == "Block"));
+        assert!(
+            matches!(&shape.control, Control::Choice { label, count: 3, .. } if label == "Block")
+        );
         assert_eq!(
             s.adjust_row(shape.index, 1),
             SettingsAction::Save(Change::CursorShape(CursorShape::Bar))
@@ -1609,7 +1732,7 @@ mod tests {
         let mut config = Config::default();
         config.font.line_height = 9.0;
         config.window.opacity = 0.0;
-        let s = SettingsScreen::new(&config, &[], &Themes::default(), "1", "c.toml");
+        let s = SettingsScreen::new(&config, &[], &[], &Themes::default(), "1", "c.toml");
         assert_eq!(count_of(&s, Page::Text, "Line height").1, 200);
         assert_eq!(count_of(&s, Page::Window, "Opacity").1, 30);
     }

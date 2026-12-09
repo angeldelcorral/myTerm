@@ -176,6 +176,17 @@ pub struct Rule {
 /// How thick a [`Rule`] is for cells `cell_width` wide, in pixels.
 /// The line height ratios the renderer accepts; a hand-written value outside
 /// them would make the cells vanish or fill the window.
+/// The names of the monospace faces, each once, in alphabetical order.
+fn sorted_families<'a>(faces: impl Iterator<Item = (bool, &'a str)>) -> Vec<String> {
+    let mut names: Vec<String> = faces
+        .filter(|(monospaced, name)| *monospaced && !name.trim().is_empty())
+        .map(|(_, name)| name.to_string())
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// Window opacity limits: below this a window is too faint to find.
 pub const MIN_OPACITY: f32 = 0.3;
 
@@ -468,6 +479,14 @@ impl Renderer {
         } else {
             1.0
         }
+    }
+
+    /// The monospace font families installed on the system, sorted.
+    pub fn monospace_families(&self) -> Vec<String> {
+        sorted_families(self.font_system.db().faces().filter_map(|face| {
+            let (name, _) = face.families.first()?;
+            Some((face.monospaced, name.as_str()))
+        }))
     }
 
     pub fn set_ligatures(&mut self, on: bool) {
@@ -1016,6 +1035,23 @@ pub(crate) fn should_retry(failed_frames: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::rule_thickness;
+
+    #[test]
+    fn the_font_list_has_each_monospace_family_once_in_alphabetical_order() {
+        let faces = [
+            (true, "Fira Code"),
+            (false, "Noto Sans"),
+            (true, "DejaVu Sans Mono"),
+            (true, "Fira Code"),
+            (true, "  "),
+            (true, "hack"),
+        ];
+        assert_eq!(
+            super::sorted_families(faces.into_iter()),
+            ["DejaVu Sans Mono", "Fira Code", "hack"]
+        );
+        assert!(super::sorted_families(std::iter::empty()).is_empty());
+    }
 
     #[test]
     fn transparency_is_asked_for_only_when_the_compositor_can_do_it() {

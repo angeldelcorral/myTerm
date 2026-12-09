@@ -412,9 +412,15 @@ impl App {
                 .map(|dir| myterm_core::themes::posh_themes(&dir))
                 .unwrap_or_default(),
         };
+        let fonts = self
+            .renderer
+            .as_ref()
+            .map(Renderer::monospace_families)
+            .unwrap_or_default();
         let mut screen = SettingsScreen::new(
             &self.config,
             &Config::available_shells(),
+            &fonts,
             &themes,
             &updater::current_version().to_string(),
             &Config::default_path().display().to_string(),

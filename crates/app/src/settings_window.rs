@@ -50,6 +50,23 @@ pub enum Hit {
     Row(usize),
     Prev(usize),
     Next(usize),
+    /// A value in the list of a choice that is picked from a list.
+    Option(usize),
+    /// Leave the list without picking.
+    Back,
+}
+
+/// The list of values shown in place of a page while one is being picked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picker {
+    /// The row being picked for.
+    pub row: usize,
+    pub title: &'static str,
+    pub options: Vec<String>,
+    /// The value in use.
+    pub at: usize,
+    /// The value the keyboard is on.
+    pub cursor: usize,
 }
 
 /// A clickable rectangle, in logical pixels.
@@ -146,12 +163,28 @@ impl Frame {
 
 /// Top of a line of `size` text centered in a box starting at `top` and
 /// `height` tall.
+/// `text` shortened with an ellipsis to fit `max` pixels.
+fn fit(text: &str, size: f32, max: f32, measure: Measure<'_>) -> String {
+    if measure(text, size, false, false) <= max {
+        return text.to_string();
+    }
+    let mut kept: Vec<char> = text.chars().collect();
+    while kept.pop().is_some() {
+        let candidate = format!("{}\u{2026}", kept.iter().collect::<String>());
+        if measure(&candidate, size, false, false) <= max {
+            return candidate;
+        }
+    }
+    "\u{2026}".to_string()
+}
+
 fn centered(top: f32, height: f32, size: f32) -> f32 {
     top + (height - size * LINE) / 2.0
 }
 
 /// Lay out the window at `size` (logical pixels). `measure(text, size, bold, monospace)`
 /// returns a text width.
+#[allow(clippy::too_many_arguments)] // the view state of one pure layout call
 pub fn build(
     screen: &SettingsScreen,
     page: Page,
@@ -159,6 +192,7 @@ pub fn build(
     size: (f32, f32),
     scroll: f32,
     follow: Option<usize>,
+    picker: Option<&Picker>,
     measure: Measure<'_>,
 ) -> Frame {
     let (width, height) = size;
@@ -198,9 +232,17 @@ pub fn build(
     // Content.
     let left = SIDEBAR_WIDTH + MARGIN;
     let card_width = (width - left - MARGIN).max(120.0);
-    frame.label(page.label(), left, 24.0, 24.0, TEXT, true);
+    match picker {
+        Some(picker) => {
+            let title = format!("\u{2039} {}", picker.title);
+            frame.label(&title, left, 24.0, 24.0, TEXT, true);
+            let hit_width = measure(&title, 24.0, true, false) + 16.0;
+            frame.zone(left, 18.0, hit_width, 40.0, Hit::Back);
+        }
+        None => frame.label(page.label(), left, 24.0, 24.0, TEXT, true),
+    }
 
-    if page == Page::About {
+    if page == Page::About && picker.is_none() {
         let (version, path) = screen.about();
         frame.label(&version, left, 88.0, 18.0, TEXT, true);
         frame.label(
@@ -220,20 +262,28 @@ pub fn build(
         top: CONTENT_TOP - 8.0,
         bottom: height - 44.0,
     };
-    let rows = screen.rows_on(page);
+    let rows = if picker.is_some() {
+        Vec::new()
+    } else {
+        screen.rows_on(page)
+    };
+    let items = picker.map_or(rows.len(), |p| p.options.len());
     let mut first = CONTENT_TOP;
-    if page == Page::Colors {
+    if page == Page::Colors && picker.is_none() {
         first += PREVIEW_HEIGHT + 16.0;
     }
     let row_top = |i: usize| first + i as f32 * (ROW_HEIGHT + ROW_GAP);
-    let end = rows
-        .len()
+    let end = items
         .checked_sub(1)
         .map_or(first, |last| row_top(last) + ROW_HEIGHT);
     let max_scroll = (end + 8.0 - clip.bottom).max(0.0);
     let mut scroll = scroll.clamp(0.0, max_scroll);
     // Bring the followed row fully into view.
-    if let Some(at) = follow.and_then(|index| rows.iter().position(|r| r.index == index)) {
+    let followed = match picker {
+        Some(_) => follow.filter(|at| *at < items),
+        None => follow.and_then(|index| rows.iter().position(|r| r.index == index)),
+    };
+    if let Some(at) = followed {
         let (top, bottom) = (row_top(at), row_top(at) + ROW_HEIGHT);
         if top - scroll < clip.top + 8.0 {
             scroll = top - clip.top - 8.0;
@@ -245,7 +295,7 @@ pub fn build(
     frame.clip = Some(clip);
     frame.scroll = scroll;
     frame.scrolling = true;
-    if page == Page::Colors {
+    if page == Page::Colors && picker.is_none() {
         preview(
             &mut frame,
             screen,
@@ -257,6 +307,22 @@ pub fn build(
         let top = row_top(i) - scroll;
         row_card(&mut frame, row, hover, (left, top, card_width), measure);
     }
+    if let Some(picker) = picker {
+        for (i, option) in picker.options.iter().enumerate() {
+            let top = row_top(i) - scroll;
+            // A long list would outgrow the quad buffer: draw what shows.
+            if top + ROW_HEIGHT < clip.top || top > clip.bottom {
+                continue;
+            }
+            option_card(
+                &mut frame,
+                (i, option),
+                picker,
+                hover,
+                (left, top, card_width),
+            );
+        }
+    }
     frame.scrolling = false;
     if max_scroll > 0.0 {
         // A thin thumb at the right edge: where the view sits in the content.
@@ -266,11 +332,44 @@ pub fn build(
         frame.fill(width - 8.0, at, 4.0, thumb, OFF);
     }
 
-    let notice = screen.notice();
+    let notice = if picker.is_some() {
+        "Click a value to use it. Esc goes back."
+    } else {
+        screen.notice()
+    };
     if !notice.is_empty() {
         frame.label(notice, left, height - 36.0, 13.0, MUTED, false);
     }
     frame
+}
+
+fn option_card(
+    frame: &mut Frame,
+    (index, option): (usize, &str),
+    picker: &Picker,
+    hover: Option<Hit>,
+    (left, top, width): (f32, f32, f32),
+) {
+    let current = index == picker.at;
+    let hovered = hover == Some(Hit::Option(index)) || index == picker.cursor;
+    let card = if hovered {
+        mix(CARD, ACCENT, 0.12)
+    } else {
+        CARD
+    };
+    frame.fill(left, top, width, ROW_HEIGHT, card);
+    if current {
+        frame.fill(left, top, 3.0, ROW_HEIGHT, ACCENT);
+    }
+    frame.label(
+        option,
+        left + INNER,
+        centered(top, ROW_HEIGHT, 15.0),
+        15.0,
+        if current { ACCENT } else { TEXT },
+        current,
+    );
+    frame.zone(left, top, width, ROW_HEIGHT, Hit::Option(index));
 }
 
 fn row_card(
@@ -318,8 +417,32 @@ fn row_card(
                 if *on { ON_ACCENT } else { TEXT },
             );
         }
-        Control::Choice { label, count } => {
-            stepper(frame, row.index, label, *count >= 2, right, top, measure);
+        Control::Choice { label, count, list } => {
+            if *list {
+                // A list: the value, and a chevron saying it opens.
+                let chevron = "\u{203a}";
+                let w = measure(chevron, 20.0, true, false);
+                frame.label(
+                    chevron,
+                    right - w,
+                    centered(top, ROW_HEIGHT, 20.0),
+                    20.0,
+                    MUTED,
+                    true,
+                );
+                let shown = fit(label, 15.0, 300.0, measure);
+                let vw = measure(&shown, 15.0, false, false);
+                frame.label(
+                    &shown,
+                    right - w - 12.0 - vw,
+                    centered(top, ROW_HEIGHT, 15.0),
+                    15.0,
+                    ACCENT,
+                    false,
+                );
+            } else {
+                stepper(frame, row.index, label, *count >= 2, right, top, measure);
+            }
         }
         Control::Count { value, unit } => {
             stepper(
@@ -584,6 +707,8 @@ pub struct SettingsWindow {
     modifiers: ModifiersState,
     /// A row to bring into view on the next frame, after a key moved to it.
     follow: Option<usize>,
+    /// The list of values being picked from, in place of the page.
+    picker: Option<Picker>,
 }
 
 impl SettingsWindow {
@@ -613,6 +738,7 @@ impl SettingsWindow {
             scroll: 0.0,
             modifiers: ModifiersState::empty(),
             follow: None,
+            picker: None,
         };
         this.select_first_row();
         this.window.request_redraw();
@@ -643,6 +769,7 @@ impl SettingsWindow {
         if self.screen.is_editing() {
             return;
         }
+        self.picker = None;
         self.page = page;
         self.scroll = 0.0;
         self.select_first_row();
@@ -674,13 +801,101 @@ impl SettingsWindow {
             .map(|r| r.index)
     }
 
+    /// Open the list of values of row `index` when it is a long choice;
+    /// otherwise press the row as usual.
+    fn open_or_activate(&mut self, index: usize) -> Outcome {
+        let long = self
+            .screen
+            .rows_on(self.page)
+            .into_iter()
+            .find(|r| r.index == index)
+            .is_some_and(|r| matches!(r.control, Control::Choice { list: true, .. }));
+        if !long {
+            return Outcome::Act(self.screen.activate_row(index));
+        }
+        let Some((options, at)) = self.screen.choices(index) else {
+            return Outcome::None;
+        };
+        let title = self
+            .screen
+            .rows_on(self.page)
+            .into_iter()
+            .find(|r| r.index == index)
+            .map_or("", |r| r.label);
+        self.screen.select(index);
+        self.picker = Some(Picker {
+            row: index,
+            title,
+            options,
+            at,
+            cursor: at,
+        });
+        // Land on the value in use, with a few above it.
+        self.scroll = (at.saturating_sub(2)) as f32 * (ROW_HEIGHT + ROW_GAP);
+        self.follow = Some(at);
+        Outcome::None
+    }
+
+    /// Pick value `option` of the open list and close it.
+    fn pick(&mut self, option: usize) -> Outcome {
+        let Some(picker) = self.picker.take() else {
+            return Outcome::None;
+        };
+        self.scroll = 0.0;
+        self.follow = Some(picker.row);
+        Outcome::Act(self.screen.pick(picker.row, option))
+    }
+
+    /// A key while the list is open: up and down move, Enter picks, Esc goes back.
+    fn picker_key(&mut self, key: &Key) -> Outcome {
+        let Some(picker) = self.picker.as_mut() else {
+            return Outcome::None;
+        };
+        let last = picker.options.len().saturating_sub(1);
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.picker = None;
+                self.scroll = 0.0;
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                picker.cursor = picker.cursor.saturating_sub(1);
+                self.follow = Some(picker.cursor);
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                picker.cursor = (picker.cursor + 1).min(last);
+                self.follow = Some(picker.cursor);
+            }
+            Key::Named(NamedKey::PageUp) => {
+                picker.cursor = picker.cursor.saturating_sub(8);
+                self.follow = Some(picker.cursor);
+            }
+            Key::Named(NamedKey::PageDown) => {
+                picker.cursor = (picker.cursor + 8).min(last);
+                self.follow = Some(picker.cursor);
+            }
+            Key::Named(NamedKey::Enter) => {
+                let cursor = picker.cursor;
+                return self.pick(cursor);
+            }
+            _ => {}
+        }
+        Outcome::None
+    }
+
     fn click(&mut self) -> Outcome {
         match self.frame.hit_at(self.pointer) {
             Some(Hit::Page(page)) => {
                 self.go_to(page);
                 Outcome::None
             }
-            Some(Hit::Row(i)) => Outcome::Act(self.screen.activate_row(i)),
+            Some(Hit::Option(i)) => self.pick(i),
+            Some(Hit::Back) => {
+                self.picker = None;
+                self.scroll = 0.0;
+                self.follow = self.selected_row();
+                Outcome::None
+            }
+            Some(Hit::Row(i)) => self.open_or_activate(i),
             Some(Hit::Prev(i)) => Outcome::Act(self.screen.adjust_row(i, -1)),
             Some(Hit::Next(i)) => Outcome::Act(self.screen.adjust_row(i, 1)),
             None => Outcome::None,
@@ -690,6 +905,9 @@ impl SettingsWindow {
     fn key(&mut self, event: &KeyEvent) -> Outcome {
         if event.state != ElementState::Pressed {
             return Outcome::None;
+        }
+        if self.picker.is_some() {
+            return self.picker_key(&event.logical_key);
         }
         if self.screen.is_capturing() {
             if event.repeat {
@@ -742,7 +960,7 @@ impl SettingsWindow {
             }
             Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Space) => {
                 if let Some(i) = self.selected_row() {
-                    return Outcome::Act(self.screen.activate_row(i));
+                    return self.open_or_activate(i);
                 }
             }
             _ => {}
@@ -813,6 +1031,7 @@ impl SettingsWindow {
             size,
             self.scroll,
             self.follow.take(),
+            self.picker.as_ref(),
             &mut |text, px, bold, mono| canvas.text_width(text, px, bold, mono),
         );
         self.scroll = frame.scroll;
@@ -845,6 +1064,7 @@ mod tests {
         SettingsScreen::new(
             &config,
             &shells,
+            &[],
             &Themes::default(),
             "1.0.0",
             "/c/config.toml",
@@ -859,8 +1079,103 @@ mod tests {
             size,
             0.0,
             None,
+            None,
             &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
         )
+    }
+
+    fn picker_frame(count: usize, at: usize, scroll: f32, follow: Option<usize>) -> Frame {
+        let picker = Picker {
+            row: 0,
+            title: "Font",
+            options: (0..count).map(|n| format!("Font {n}")).collect(),
+            at,
+            cursor: at,
+        };
+        build(
+            &screen(),
+            Page::Text,
+            None,
+            (760.0, 520.0),
+            scroll,
+            follow,
+            Some(&picker),
+            &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
+        )
+    }
+
+    #[test]
+    fn the_list_replaces_the_page_and_marks_the_value_in_use() {
+        let f = picker_frame(5, 2, 0.0, None);
+        assert!(f.labels.iter().any(|l| l.text.contains("Font") && l.bold));
+        assert!(f.labels.iter().any(|l| l.text == "Font 4"));
+        assert!(
+            !f.labels.iter().any(|l| l.text == "Font size"),
+            "the page's rows are not drawn"
+        );
+        let options = f
+            .zones
+            .iter()
+            .filter(|z| matches!(z.hit, Hit::Option(_)))
+            .count();
+        assert_eq!(options, 5);
+        assert!(f.zones.iter().any(|z| z.hit == Hit::Back));
+        let current = f
+            .labels
+            .iter()
+            .find(|l| l.text == "Font 2")
+            .expect("current value");
+        assert!(current.bold, "the value in use stands out");
+    }
+
+    #[test]
+    fn a_long_list_draws_only_what_shows_and_stays_under_the_quad_limit() {
+        let f = picker_frame(400, 0, 0.0, None);
+        assert!(f.fills.len() < 100, "{}", f.fills.len());
+        let drawn = f
+            .labels
+            .iter()
+            .filter(|l| l.text.starts_with("Font "))
+            .count();
+        assert!(drawn < 20, "{drawn}");
+        // Scrolled far down, the last items show and the first do not.
+        let f = picker_frame(400, 0, 1.0e9, None);
+        assert!(f.labels.iter().any(|l| l.text == "Font 399"));
+        assert!(!f.labels.iter().any(|l| l.text == "Font 0"));
+        // Following an item far below brings it into view.
+        let f = picker_frame(400, 0, 0.0, Some(250));
+        assert!(f.labels.iter().any(|l| l.text == "Font 250"));
+    }
+
+    #[test]
+    fn a_long_choice_row_shows_its_value_and_opens_a_list_instead_of_arrows() {
+        let fonts: Vec<String> = (0..8).map(|n| format!("Mono {n}")).collect();
+        let config = Config {
+            font: myterm_core::config::FontConfig {
+                family: "monospace".into(),
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        let screen = SettingsScreen::new(&config, &[], &fonts, &Themes::default(), "1", "c");
+        let f = build(
+            &screen,
+            Page::Text,
+            None,
+            (760.0, 520.0),
+            0.0,
+            None,
+            None,
+            &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
+        );
+        assert!(f.labels.iter().any(|l| l.text == "System monospace"));
+        let font_row = screen.rows_on(Page::Text)[0].index;
+        assert!(
+            !f.zones
+                .iter()
+                .any(|z| matches!(z.hit, Hit::Prev(i) | Hit::Next(i) if i == font_row)),
+            "no arrows on a list"
+        );
     }
 
     #[test]
@@ -981,6 +1296,7 @@ mod tests {
             size,
             scroll,
             follow,
+            None,
             &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
         )
     }

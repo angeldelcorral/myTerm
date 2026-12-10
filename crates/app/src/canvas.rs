@@ -9,14 +9,14 @@
 use std::sync::Arc;
 
 use crate::quads::{Quads, Rect as QuadRect};
-use crate::renderer::{recovery, should_retry, srgb_to_linear, Recovery};
+use crate::renderer::{choose_present_mode, recovery, should_retry, srgb_to_linear, Recovery};
 use glyphon::{
     Attrs, Buffer, Cache, Color as GpuColor, Family, FontSystem, Metrics, Resolution, Shaping,
     SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
 };
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, DeviceDescriptor, Instance, LoadOp,
-    MultisampleState, Operations, PresentMode, RenderPassColorAttachment, RenderPassDescriptor,
+    MultisampleState, Operations, RenderPassColorAttachment, RenderPassDescriptor,
     RequestAdapterOptions, StoreOp, Surface, SurfaceConfiguration, TextureViewDescriptor,
 };
 use winit::dpi::PhysicalSize;
@@ -107,7 +107,8 @@ impl Canvas {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or_else(|| "surface is not supported by the selected adapter".to_string())?;
-        config.present_mode = PresentMode::Fifo;
+        config.present_mode =
+            choose_present_mode(&surface.get_capabilities(&adapter).present_modes);
         surface.configure(&device, &config);
 
         let cache = Cache::new(&device);

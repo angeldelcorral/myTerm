@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-10
+
+### Fixed
+
+- Switching to another workspace no longer makes the desktop report myTerm as
+  not responding: the window no longer waits for the compositor when drawing.
+
 ## [1.1.1] - 2026-12-09
 
 ### Fixed

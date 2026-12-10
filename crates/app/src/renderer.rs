@@ -291,6 +291,18 @@ fn choose_alpha_mode(supported: &[CompositeAlphaMode]) -> CompositeAlphaMode {
     .unwrap_or(CompositeAlphaMode::Opaque)
 }
 
+/// The present mode to ask for. `Fifo` makes the swap wait for the
+/// compositor's frame callback, which never comes while the window sits on
+/// another workspace: the event loop then stops answering the compositor's
+/// pings and the desktop reports the app as not responding. Prefer a mode
+/// that never waits.
+pub(crate) fn choose_present_mode(supported: &[PresentMode]) -> PresentMode {
+    [PresentMode::Mailbox, PresentMode::Immediate]
+        .into_iter()
+        .find(|mode| supported.contains(mode))
+        .unwrap_or(PresentMode::Fifo)
+}
+
 /// The linear color to write for `rgb` drawn at `alpha`.
 ///
 /// A premultiplied surface wants each channel already multiplied by the alpha,
@@ -455,7 +467,8 @@ impl Renderer {
         let mut config = surface
             .get_default_config(&adapter, width, height)
             .ok_or_else(|| "surface is not supported by the selected adapter".to_string())?;
-        config.present_mode = PresentMode::Fifo;
+        config.present_mode =
+            choose_present_mode(&surface.get_capabilities(&adapter).present_modes);
         let alpha_mode = choose_alpha_mode(&surface.get_capabilities(&adapter).alpha_modes);
         config.alpha_mode = alpha_mode;
         surface.configure(&device, &config);
@@ -1349,6 +1362,19 @@ mod font_tests {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn presenting_never_waits_for_the_compositor_when_it_can_be_avoided() {
+        use super::{choose_present_mode, PresentMode as P};
+        assert_eq!(choose_present_mode(&[P::Fifo, P::Mailbox]), P::Mailbox);
+        assert_eq!(choose_present_mode(&[P::Fifo, P::Immediate]), P::Immediate);
+        assert_eq!(
+            choose_present_mode(&[P::Fifo, P::Immediate, P::Mailbox]),
+            P::Mailbox
+        );
+        assert_eq!(choose_present_mode(&[P::Fifo]), P::Fifo);
+        assert_eq!(choose_present_mode(&[]), P::Fifo);
+    }
 
     #[test]
     fn lost_and_outdated_surfaces_are_reconfigured_and_retried() {

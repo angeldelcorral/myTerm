@@ -47,6 +47,23 @@ fn child_env(user: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     env
 }
 
+/// Set by the app when it put `vblank_mode=0` in its own environment so Mesa's
+/// EGL never waits for a frame callback (see `unthrottle_egl` in the app).
+/// The setting is for myTerm's window only: a shell that inherited it would
+/// start every OpenGL program without vsync.
+pub const UNTHROTTLED_EGL_MARKER: &str = "MYTERM_UNTHROTTLED_EGL";
+
+/// The inherited variables a child must not see, given whether `is_set`
+/// finds a variable in the environment. A `vblank_mode` the user chose is
+/// kept: only the marker says myTerm added it.
+fn private_env(is_set: impl Fn(&str) -> bool) -> &'static [&'static str] {
+    if is_set(UNTHROTTLED_EGL_MARKER) {
+        &["vblank_mode", UNTHROTTLED_EGL_MARKER]
+    } else {
+        &[]
+    }
+}
+
 /// The name of the program a process runs, read from its command line.
 #[cfg(target_os = "linux")]
 fn process_name(pid: u32) -> Option<String> {
@@ -121,6 +138,9 @@ impl PtySession {
         }
         if let Some(dir) = cwd {
             command.cwd(dir);
+        }
+        for name in private_env(|name| std::env::var_os(name).is_some()) {
+            command.env_remove(name);
         }
         for (key, value) in child_env(env) {
             command.env(key, value);
@@ -221,6 +241,19 @@ impl PtySession {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[test]
+    fn children_do_not_inherit_the_unthrottled_egl_setting() {
+        use super::{private_env, UNTHROTTLED_EGL_MARKER};
+        let ours = |name: &str| name == UNTHROTTLED_EGL_MARKER || name == "vblank_mode";
+        assert_eq!(
+            private_env(ours),
+            ["vblank_mode", UNTHROTTLED_EGL_MARKER].as_slice()
+        );
+        // The user's own vblank_mode, without our marker, is theirs to keep.
+        assert!(private_env(|name| name == "vblank_mode").is_empty());
+        assert!(private_env(|_| false).is_empty());
+    }
+
     use std::collections::BTreeMap;
 
     use super::*;

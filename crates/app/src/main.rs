@@ -1492,7 +1492,24 @@ fn read_command_line() -> myterm_core::cli::Cli {
     parsed
 }
 
+/// Keeps Mesa's EGL swap interval at zero for this process.
+///
+/// wgpu's GL backend on Linux only offers `Fifo` and never sets a swap
+/// interval, so Mesa's Wayland platform makes `eglSwapBuffers` wait for the
+/// compositor's frame callback. A window on another workspace gets none: the
+/// event loop stops answering pings and the desktop reports the app as not
+/// responding. Mesa reads `vblank_mode` when it sets up the display, so this
+/// runs first, while the process is still single-threaded. A value the user
+/// chose is left alone; the marker keeps ours out of the shells we start.
+fn unthrottle_egl() {
+    if cfg!(target_os = "linux") && std::env::var_os("vblank_mode").is_none() {
+        std::env::set_var("vblank_mode", "0");
+        std::env::set_var(myterm_core::pty::UNTHROTTLED_EGL_MARKER, "1");
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    unthrottle_egl();
     let cli = read_command_line();
     // Fail early on a directory that is not there, instead of opening a window
     // whose shell then starts somewhere else.

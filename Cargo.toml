@@ -4,7 +4,7 @@ members = ["crates/core", "crates/app", "crates/installer", "crates/update"]
 default-members = ["crates/core"]
 
 [workspace.package]
-version = "1.1.2"
+version = "1.1.3"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"

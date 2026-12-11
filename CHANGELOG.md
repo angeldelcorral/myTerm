@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-11
+
+### Fixed
+
+- On Linux systems that draw through OpenGL (EGL), the window no longer waits
+  for the compositor's frame callback when presenting, which stalled the
+  event loop while the window was on another workspace. Shells started in
+  myTerm do not inherit this setting.
+
 ## [1.1.2] - 2026-12-10
 
 ### Fixed

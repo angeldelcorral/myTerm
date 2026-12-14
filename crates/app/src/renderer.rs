@@ -404,6 +404,10 @@ pub struct Renderer {
     text_renderer: TextRenderer,
     quads: Quads,
     metrics: Metrics,
+    /// Font size in logical pixels and the line height as a ratio of it: what
+    /// the physical `metrics` are derived from for the window's current scale.
+    font_size: f32,
+    line_ratio: f32,
     cursor_shape: CursorShape,
     ligatures: bool,
     /// How the compositor reads the surface's alpha; `Opaque` means a
@@ -491,10 +495,7 @@ impl Renderer {
             );
         }
         let scale = window.scale_factor() as f32;
-        let metrics = Metrics::new(
-            (font_size * scale).max(1.0),
-            (font_size * scale * clamp_line_height(font.line_height)).max(1.0),
-        );
+        let metrics = metrics_for(font_size, scale, font.line_height);
         let cell_width = measure_cell_width(&mut font_system, metrics, family_of(&font_family));
 
         let cache = Cache::new(&device);
@@ -521,6 +522,8 @@ impl Renderer {
             text_renderer,
             quads,
             metrics,
+            font_size,
+            line_ratio: font.line_height,
             cursor_shape,
             ligatures: font.ligatures,
             alpha_mode,
@@ -593,6 +596,20 @@ impl Renderer {
         let height = (self.metrics.font_size * clamp_line_height(ratio)).max(1.0);
         self.metrics = Metrics::new(self.metrics.font_size, height);
         self.cell_height = height;
+        self.line_ratio = ratio;
+    }
+
+    /// The window moved to a screen with another scale factor: the font is
+    /// sized in logical pixels, so the cell size in physical pixels changes
+    /// with it. The caller must lay the panes out again.
+    pub fn set_scale(&mut self, scale: f64) {
+        self.metrics = metrics_for(self.font_size, scale as f32, self.line_ratio);
+        self.cell_width = measure_cell_width(
+            &mut self.font_system,
+            self.metrics,
+            family_of(&self.font_family),
+        );
+        self.cell_height = self.metrics.line_height;
     }
 
     /// Use new colors from the next frame on.
@@ -1032,6 +1049,15 @@ fn family_of(name: &Option<String>) -> Family<'_> {
     }
 }
 
+/// The physical-pixel font metrics for a logical `font_size` on a screen
+/// with the given `scale` factor.
+fn metrics_for(font_size: f32, scale: f32, line_ratio: f32) -> Metrics {
+    Metrics::new(
+        (font_size * scale).max(1.0),
+        (font_size * scale * clamp_line_height(line_ratio)).max(1.0),
+    )
+}
+
 /// Measure the advance of a monospace glyph to derive the cell width.
 fn measure_cell_width(font_system: &mut FontSystem, metrics: Metrics, family: Family<'_>) -> f32 {
     let mut probe = Buffer::new(font_system, metrics);
@@ -1292,6 +1318,16 @@ mod tests {
         // A tiny cell still gets a visible line.
         let (_, _, w, _) = CursorShape::Bar.line_rect(0.0, 0.0, 3.0, 6.0).unwrap();
         assert_eq!(w, 2.0);
+    }
+
+    #[test]
+    fn the_cell_height_follows_the_scale_of_the_screen() {
+        use super::metrics_for;
+        let retina = metrics_for(14.0, 2.0, 1.3);
+        let hd = metrics_for(14.0, 1.0, 1.3);
+        assert_eq!(retina.font_size, 28.0);
+        assert_eq!(hd.font_size, 14.0);
+        assert!((retina.line_height - 2.0 * hd.line_height).abs() < 1e-4);
     }
 
     #[test]

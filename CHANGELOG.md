@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-13
+
+### Fixed
+
+- Moving the window to a screen with a different scale factor (for example
+  from a Retina display to a standard one) no longer stretches the text
+  vertically: the cell size is recomputed for the new scale and the panes are
+  laid out again.
+
 ## [1.1.3] - 2026-12-11
 
 ### Fixed

@@ -29,8 +29,15 @@ const GEAR_SCALE: f32 = 2.0;
 const NEW_TAB: &str = "  +  ";
 /// Blank columns on each side of a tab's text.
 const PAD: &str = "    ";
-/// Marks every tab, where its number used to be.
-const BULLET: char = '\u{2022}';
+/// Marks every tab. It is drawn apart from the tab's text, larger than it, so
+/// the text holds a blank in its place.
+const BULLET: &str = "\u{2022}";
+/// The active tab's bullet: a solid disc, drawn larger than the text.
+const BULLET_ACTIVE: &str = "\u{25cf}";
+/// How many times larger than the text the active bullet is drawn.
+const BULLET_ACTIVE_SCALE: f32 = 1.25;
+/// Columns before the bullet in a tab's text.
+const BULLET_COL: usize = 4;
 /// The end of a tab's text: the close button with air around it.
 const CLOSE_TAIL: &str = "  \u{00d7} ";
 /// Width of every tab's label field, in characters. Tabs are all this wide,
@@ -40,8 +47,7 @@ pub const MAX_LABEL: usize = 20;
 /// Height of the tab bar, in rows. The label sits in the middle of it.
 pub const BAR_ROWS: u16 = 2;
 
-/// A tab's text: a bullet and its label, with room around. The bullet is
-/// bold on the active tab, because the whole run is.
+/// A tab's text: a blank for the bullet and its label, with room around.
 fn tab_text(label: &str) -> String {
     let name = if label.chars().count() > MAX_LABEL {
         let kept: String = label.chars().take(MAX_LABEL - 1).collect();
@@ -49,7 +55,7 @@ fn tab_text(label: &str) -> String {
     } else {
         label.to_string()
     };
-    format!("{PAD}{BULLET} {name:<MAX_LABEL$}{CLOSE_TAIL}", name = name)
+    format!("{PAD}  {name:<MAX_LABEL$}{CLOSE_TAIL}", name = name)
 }
 
 /// Where each visible tab sits in a bar `cols` wide: its index, first column
@@ -185,6 +191,28 @@ pub fn tab_bar_dragging(
         .collect()
 }
 
+/// The bullet of every visible tab: a larger, bright, bold disc on the active
+/// one, the small dim bullet on the others. Drawn over the tab bar's text.
+pub fn tab_dots(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
+    tab_spans(cols, labels, active)
+        .into_iter()
+        .filter(|&(index, _, width)| index < labels.len() && width > BULLET_COL)
+        .map(|(index, col, _)| {
+            let is_active = index == active;
+            Run {
+                col: col + BULLET_COL,
+                row: 0,
+                text: if is_active { BULLET_ACTIVE } else { BULLET }.to_string(),
+                color: if is_active { ACCENT } else { DIM },
+                bold: is_active,
+                fill: None,
+                rows: usize::from(BAR_ROWS),
+                scale: if is_active { BULLET_ACTIVE_SCALE } else { 1.0 },
+            }
+        })
+        .collect()
+}
+
 /// Whether `focused` borders the divider, so the line can be accented.
 fn touches(divider: &Divider, focused: Rect) -> bool {
     let (d, f) = (divider.rect, focused);
@@ -251,7 +279,7 @@ mod tests {
         let names = labels(&["a", "b", "c"]);
         let plain = tab_bar(200, &names, 2);
         let drag = tab_bar_dragging(200, &names, 2, Some(2));
-        assert!(plain[3].text.contains("\u{2022} c"));
+        assert!(plain[3].text.contains("  c"));
         assert!(
             plain[3].bold && !plain[1].bold,
             "only the active tab is bold"
@@ -305,15 +333,38 @@ mod tests {
         assert_eq!(
             texts,
             vec![
-                format!("    \u{2022} {:<20}  \u{00d7} ", "zsh"),
-                format!("    \u{2022} {:<20}  \u{00d7} ", "bash"),
-                format!("    \u{2022} {:<20}  \u{00d7} ", "fish"),
+                format!("      {:<20}  \u{00d7} ", "zsh"),
+                format!("      {:<20}  \u{00d7} ", "bash"),
+                format!("      {:<20}  \u{00d7} ", "fish"),
                 "  +  ".to_string()
             ]
         );
         assert!(runs.iter().all(|x| x.row == 0));
         let bold: Vec<bool> = runs.iter().map(|x| x.bold).collect();
         assert_eq!(&bold[..3], &[false, true, false]);
+    }
+
+    #[test]
+    fn only_the_active_tab_has_a_large_bright_dot() {
+        let names = labels(&["zsh", "bash", "fish"]);
+        let dots = tab_dots(120, &names, 1);
+        let spans = tab_spans(120, &names, 1);
+        assert_eq!(dots.len(), 3);
+        for (dot, &(_, col, _)) in dots.iter().zip(&spans[1..]) {
+            assert_eq!(dot.col, col + 4);
+        }
+        let looks: Vec<_> = dots
+            .iter()
+            .map(|d| (d.text.as_str(), d.scale, d.color, d.bold))
+            .collect();
+        assert_eq!(
+            looks,
+            vec![
+                ("\u{2022}", 1.0, DIM, false),
+                ("\u{25cf}", 1.25, ACCENT, true),
+                ("\u{2022}", 1.0, DIM, false)
+            ]
+        );
     }
 
     #[test]
@@ -391,7 +442,7 @@ mod tests {
         );
         assert_eq!(
             runs[0].text,
-            format!("    \u{2022} {}\u{2026}  \u{00d7} ", "/home/user/projects")
+            format!("      {}\u{2026}  \u{00d7} ", "/home/user/projects")
         );
     }
 

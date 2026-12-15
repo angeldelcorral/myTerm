@@ -1177,6 +1177,11 @@ impl App {
                 self.tabs.active_index(),
                 dragged_tab,
             ));
+            runs.extend(chrome::tab_dots(
+                usize::from(cols),
+                &labels,
+                self.tabs.active_index(),
+            ));
             let focused_rect = focused
                 .and_then(|pane| rects.iter().find(|(id, _)| *id == pane))
                 .map(|(_, rect)| *rect);

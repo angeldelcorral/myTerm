@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-15
+
+### Fixed
+
+- Resizing the window no longer cuts the text for good. Lines that wrapped at
+  the edge are joined and split again for the new width, history included, so
+  narrowing the window and widening it back restores the original lines. The
+  cursor stays on its text, and a selection is cleared because its lines move.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

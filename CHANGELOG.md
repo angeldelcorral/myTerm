@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-15
+
+### Added
+
+- The scroll bar can be dragged: press on the strip at a pane's right edge
+  and move the pointer. The bar shows while the pointer rests over it.
+- Tabs can be reordered by dragging them along the bar; the dragged tab is
+  drawn lifted.
+- Dragging a text selection above or below its pane scrolls the history, the
+  faster the further out the pointer is.
+
+### Changed
+
+- Tabs show a bullet instead of their number; it is bold on the active tab.
+  `Alt+1` ... `Alt+9` still go to the tab at that position.
+
 ## [1.1.4] - 2026-12-13
 
 ### Fixed

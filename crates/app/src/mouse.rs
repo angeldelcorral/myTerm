@@ -2,7 +2,7 @@
 //! selection and reporting to programs. The rules live in `pointer` and in
 //! `myterm_core::mouse`; this is the glue to the application state.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use myterm_core::layout::{Axis, PaneId, Rect};
 use myterm_core::mouse::{encode, Button, MouseEvent, MouseKind};
@@ -10,7 +10,11 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::pointer::{self, Clicks, Hit, Wheel};
+use crate::renderer::{offset_for, thumb, BAR_GRAB};
 use crate::App;
+
+/// Time between scroll steps while a selection drag is held outside its pane.
+const AUTOSCROLL_STEP: Duration = Duration::from_millis(50);
 
 /// Most reports one turn of the wheel sends to a program.
 const MAX_WHEEL_REPORTS: u32 = 10;
@@ -30,6 +34,12 @@ pub enum Grab {
     },
     /// Moving a divider; `rect` is where it is now.
     Divider { rect: Rect, axis: Axis },
+    /// Dragging the scroll bar of this pane; `grip` is how far below the top
+    /// of the thumb the pointer holds it, in pixels.
+    ScrollBar { pane: PaneId, rect: Rect, grip: f32 },
+    /// Dragging a tab to another place in the bar: where it is now, and where
+    /// it was picked up.
+    Tab { index: usize, origin: usize },
 }
 
 #[derive(Debug, Default)]
@@ -43,6 +53,8 @@ pub struct PointerState {
     wheel: Wheel,
     /// Last cell reported to a program, so motion inside one cell is silent.
     reported: Option<(u16, u16)>,
+    /// When a selection drag last scrolled its pane past the pane's edge.
+    scrolled_at: Option<Instant>,
 }
 
 /// What is still held after `button` goes up: a drag ends with the button that
@@ -50,7 +62,14 @@ pub struct PointerState {
 pub fn after_release(grab: Grab, button: Button) -> Grab {
     match grab {
         Grab::Reporting { button: held, .. } if held != button => grab,
-        Grab::Selecting { .. } | Grab::Divider { .. } if button != Button::Left => grab,
+        Grab::Selecting { .. }
+        | Grab::Divider { .. }
+        | Grab::ScrollBar { .. }
+        | Grab::Tab { .. }
+            if button != Button::Left =>
+        {
+            grab
+        }
         _ => Grab::None,
     }
 }
@@ -72,6 +91,14 @@ impl App {
             || self.picker.is_some()
             || self.setup.is_some()
             || self.update.is_some()
+    }
+
+    /// The position of the tab being dragged, once it has left its place.
+    pub fn dragged_tab(&self) -> Option<usize> {
+        match self.pointer.grab {
+            Grab::Tab { index, origin } if index != origin => Some(index),
+            _ => None,
+        }
     }
 
     fn cell_metrics(&self) -> Option<((f32, f32), (u16, u16))> {
@@ -171,8 +198,26 @@ impl App {
                     }
                 }
             }
+            Grab::ScrollBar { pane, rect, grip } => self.drag_bar(pane, rect, grip),
+            Grab::Tab { index, origin } => {
+                // The pointer may wander below the bar: only its column counts.
+                // The close button is part of the tab it closes.
+                let (Hit::Tab(over) | Hit::TabClose(over)) = self.hit_at((cell.0, 0)) else {
+                    return;
+                };
+                if over < self.tabs.len() && over != index && self.tabs.move_tab(index, over) {
+                    self.pointer.grab = Grab::Tab {
+                        index: over,
+                        origin,
+                    };
+                    self.request_redraw();
+                }
+            }
             Grab::None => {
                 let Some(cell) = outside else { return };
+                if let Hit::Pane(pane, rect) = self.hit_at(cell) {
+                    self.hover_bar(pane, rect);
+                }
                 if self.pointer.reported == Some(cell) || self.modifiers.shift_key() {
                     return;
                 }
@@ -230,8 +275,14 @@ impl App {
                 }
             }
             Hit::Tab(index) => {
-                if button == Button::Left && self.tabs.select(index) {
-                    self.relayout();
+                if button == Button::Left {
+                    if self.tabs.select(index) {
+                        self.relayout();
+                    }
+                    self.pointer.grab = Grab::Tab {
+                        index,
+                        origin: index,
+                    };
                 }
             }
             Hit::Divider(rect, axis) => {
@@ -239,9 +290,129 @@ impl App {
                     self.pointer.grab = Grab::Divider { rect, axis };
                 }
             }
-            Hit::Pane(pane, rect) => self.press_in_pane(pane, rect, cell, button),
+            Hit::Pane(pane, rect) => {
+                if button == Button::Left && self.grab_bar(pane, rect) {
+                    return;
+                }
+                self.press_in_pane(pane, rect, cell, button);
+            }
             Hit::Nothing => {}
         }
+    }
+
+    /// The right-edge strip of `rect` as pixels `(left, right)`, where the
+    /// pointer grabs the scroll bar.
+    fn bar_strip(&self, rect: Rect) -> Option<(f64, f64)> {
+        let ((width, _), _) = self.cell_metrics()?;
+        let right = f64::from(rect.col + rect.cols) * f64::from(width);
+        Some((right - f64::from(BAR_GRAB), right))
+    }
+
+    /// Whether the pointer is over `pane`'s scroll bar strip, with the pane's
+    /// history to scroll.
+    fn over_bar(&self, pane: PaneId, rect: Rect) -> bool {
+        let Some((left, _)) = self.bar_strip(rect) else {
+            return false;
+        };
+        self.pointer.position.0 >= left
+            && self
+                .sessions
+                .get(&pane)
+                .is_some_and(|t| t.scroll_state().is_some())
+    }
+
+    /// Keep the bar showing while the pointer rests over its strip, so there
+    /// is something to see before pressing.
+    fn hover_bar(&mut self, pane: PaneId, rect: Rect) {
+        if self.over_bar(pane, rect) {
+            if let Some(terminal) = self.sessions.get(&pane) {
+                terminal.show_bar();
+            }
+            self.bar_until = Some(Instant::now() + crate::terminal::BAR_SHOWN);
+            self.request_redraw();
+        }
+    }
+
+    /// Start dragging `pane`'s scroll bar when the press is on its strip: on
+    /// the thumb it keeps its place under the pointer, elsewhere it jumps
+    /// there. Returns whether the press was taken.
+    fn grab_bar(&mut self, pane: PaneId, rect: Rect) -> bool {
+        if !self.over_bar(pane, rect) {
+            return false;
+        }
+        let Some(((_, height), _)) = self.cell_metrics() else {
+            return false;
+        };
+        let Some(bar) = self.sessions.get(&pane).and_then(|t| t.scroll_state()) else {
+            return false;
+        };
+        let track = f32::from(rect.rows) * height;
+        let at = self.pointer.position.1 as f32 - f32::from(rect.row) * height;
+        let grip = match thumb(bar, usize::from(rect.rows), track) {
+            Some((from, length)) if at >= from && at <= from + length => at - from,
+            Some((_, length)) => length / 2.0,
+            None => return false,
+        };
+        if self.tabs.focused() != Some(pane) && self.tabs.focus_pane(pane) {
+            self.request_redraw();
+        }
+        self.pointer.grab = Grab::ScrollBar { pane, rect, grip };
+        self.drag_bar(pane, rect, grip);
+        true
+    }
+
+    /// Scroll `pane` so its thumb follows the pointer.
+    fn drag_bar(&mut self, pane: PaneId, rect: Rect, grip: f32) {
+        let Some(((_, height), _)) = self.cell_metrics() else {
+            return;
+        };
+        let Some(terminal) = self.sessions.get(&pane) else {
+            return;
+        };
+        let Some(bar) = terminal.scroll_state() else {
+            return;
+        };
+        let track = f32::from(rect.rows) * height;
+        let top = self.pointer.position.1 as f32 - f32::from(rect.row) * height - grip;
+        terminal.scroll_to(offset_for(bar.history, usize::from(rect.rows), track, top));
+        self.bar_until = Some(Instant::now() + crate::terminal::BAR_SHOWN);
+        self.request_redraw();
+    }
+
+    /// While a selection drag is held above or below its pane, scroll the pane
+    /// and stretch the selection to the edge row, a step at a time. Returns
+    /// when the next step is due, or `None` when nothing is scrolling.
+    pub fn autoscroll(&mut self, now: Instant) -> Option<Instant> {
+        let Grab::Selecting { pane, rect } = self.pointer.grab else {
+            return None;
+        };
+        let ((_, height), size) = self.cell_metrics()?;
+        let lines = pointer::edge_lines(self.pointer.position.1, rect, height);
+        if lines == 0 {
+            return None;
+        }
+        let due = self
+            .pointer
+            .scrolled_at
+            .map_or(now, |at| at + AUTOSCROLL_STEP);
+        if due > now {
+            return Some(due);
+        }
+        let (x, y) = self.pointer.position;
+        let cell = pointer::clamped_cell(x, y, (self.cell_metrics()?.0 .0, height), size);
+        let (col, _) = pointer::local(rect, cell);
+        let row = if lines > 0 {
+            0
+        } else {
+            usize::from(rect.rows).saturating_sub(1)
+        };
+        let terminal = self.sessions.get(&pane)?;
+        terminal.scroll_lines(lines);
+        terminal.extend_selection(row, col);
+        self.pointer.scrolled_at = Some(now);
+        self.bar_until = Some(now + crate::terminal::BAR_SHOWN);
+        self.request_redraw();
+        Some(now + AUTOSCROLL_STEP)
     }
 
     fn press_in_pane(&mut self, pane: PaneId, rect: Rect, cell: (u16, u16), button: Button) {

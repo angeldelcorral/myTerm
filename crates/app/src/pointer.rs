@@ -99,6 +99,29 @@ pub fn local(rect: Rect, cell: (u16, u16)) -> (usize, usize) {
     (usize::from(col), usize::from(row))
 }
 
+/// Most lines a selection drag scrolls per step.
+const MAX_EDGE_LINES: i32 = 10;
+
+/// How far to scroll while a drag holds the pointer at height `y` (pixels) with
+/// a pane `rect` of `cell_height`-pixel rows: positive towards older output when
+/// it is above the pane, negative when below, 0 while inside. The further out,
+/// the faster.
+pub fn edge_lines(y: f64, rect: Rect, cell_height: f32) -> i32 {
+    if cell_height <= 0.0 {
+        return 0;
+    }
+    let height = f64::from(cell_height);
+    let top = f64::from(rect.row) * height;
+    let bottom = (f64::from(rect.row) + f64::from(rect.rows)) * height;
+    if y < top {
+        (((top - y) / height).ceil() as i32).clamp(1, MAX_EDGE_LINES)
+    } else if y >= bottom {
+        -((((y - bottom) / height).floor() as i32) + 1).clamp(1, MAX_EDGE_LINES)
+    } else {
+        0
+    }
+}
+
 /// Most arrow presses one turn of the wheel sends to a full-screen program.
 const MAX_WHEEL_ARROWS: u32 = 30;
 
@@ -179,6 +202,25 @@ mod tests {
     use winit::dpi::PhysicalPosition;
 
     const CELL: (f32, f32) = (10.0, 20.0);
+
+    #[test]
+    fn a_drag_past_the_pane_edge_scrolls_faster_the_further_out() {
+        // Rows 2..12 of the window: pixels 40..240.
+        let pane = rect(0, 2, 10, 10);
+        assert_eq!(edge_lines(100.0, pane, 20.0), 0, "inside");
+        assert_eq!(edge_lines(40.0, pane, 20.0), 0, "the first row");
+        assert_eq!(edge_lines(239.0, pane, 20.0), 0, "the last row");
+        assert_eq!(edge_lines(39.0, pane, 20.0), 1, "just above: older output");
+        assert_eq!(edge_lines(0.0, pane, 20.0), 2);
+        assert_eq!(
+            edge_lines(240.0, pane, 20.0),
+            -1,
+            "just below: newer output"
+        );
+        assert_eq!(edge_lines(290.0, pane, 20.0), -3);
+        assert_eq!(edge_lines(-9000.0, pane, 20.0), 10, "capped");
+        assert_eq!(edge_lines(9000.0, pane, 20.0), -10, "capped");
+    }
 
     fn rect(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
         Rect {

@@ -1112,6 +1112,7 @@ impl App {
         let overlay = self.overlay_screen(usize::from(cols), usize::from(rows));
         self.scrolling.set(false);
         let labels = self.tab_labels();
+        let dragged_tab = self.dragged_tab();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
@@ -1170,10 +1171,11 @@ impl App {
 
             let mut rules = Vec::new();
             let mut runs = Vec::new();
-            runs.extend(chrome::tab_bar(
+            runs.extend(chrome::tab_bar_dragging(
                 usize::from(cols),
                 &labels,
                 self.tabs.active_index(),
+                dragged_tab,
             ));
             let focused_rect = focused
                 .and_then(|pane| rects.iter().find(|(id, _)| *id == pane))
@@ -1379,7 +1381,8 @@ impl ApplicationHandler<UserEvent> for App {
             .cursor
             .blink
             .then(|| now + blink::until_next_change(self.cursor_activity.elapsed()));
-        let next = [step, self.settle, blink, self.bar_until]
+        let autoscroll = self.autoscroll(now);
+        let next = [step, self.settle, blink, self.bar_until, autoscroll]
             .into_iter()
             .flatten()
             .min();

@@ -40,6 +40,12 @@ impl ScrollView {
         self.offset = self.offset.saturating_sub(lines);
     }
 
+    /// Scroll to `offset` lines back, as far as the history goes.
+    pub fn set_offset(&mut self, offset: usize, grid: &Grid) {
+        self.sync(grid);
+        self.offset = offset.min(grid.scrollback_len());
+    }
+
     /// Back to the live screen.
     pub fn reset(&mut self) {
         self.offset = 0;
@@ -59,6 +65,18 @@ mod tests {
             g.put_char(char::from(b'a' + (i % 26) as u8));
         }
         g
+    }
+
+    #[test]
+    fn it_jumps_to_an_offset_within_the_history() {
+        let g = grid_with_lines(6, 10); // 4 lines of history
+        let mut v = ScrollView::default();
+        v.set_offset(2, &g);
+        assert_eq!(v.offset(), 2);
+        v.set_offset(99, &g);
+        assert_eq!(v.offset(), 4);
+        v.set_offset(0, &g);
+        assert_eq!(v.offset(), 0);
     }
 
     #[test]

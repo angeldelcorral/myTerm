@@ -200,6 +200,25 @@ pub fn thumb(bar: ScrollBar, rows: usize, track: f32) -> Option<(f32, f32)> {
     Some(((track - length) * from_top, length))
 }
 
+/// Width of the strip at a pane's right edge that grabs the scroll bar, in
+/// pixels. Wider than the thumb, which is too thin to hit.
+pub const BAR_GRAB: f32 = 12.0;
+
+/// The scroll offset whose thumb top sits `top` pixels below the track's top:
+/// the inverse of [`thumb`].
+pub fn offset_for(history: usize, rows: usize, track: f32, top: f32) -> usize {
+    let bar = ScrollBar { history, offset: 0 };
+    let Some((_, length)) = thumb(bar, rows, track) else {
+        return 0;
+    };
+    let range = track - length;
+    if range <= 0.0 {
+        return 0;
+    }
+    let from_top = (top / range).clamp(0.0, 1.0);
+    history - (from_top * history as f32).round() as usize
+}
+
 /// How a pane stands out from the others in its tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -1117,7 +1136,22 @@ pub(crate) fn should_retry(failed_frames: u8) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{thumb, ScrollBar, BAR_MIN};
+    use super::{offset_for, thumb, ScrollBar, BAR_MIN};
+
+    #[test]
+    fn dragging_the_thumb_maps_back_to_the_offset() {
+        for offset in [0, 1, 37, 99, 100] {
+            let bar = ScrollBar {
+                history: 100,
+                offset,
+            };
+            let (top, _) = thumb(bar, 24, 480.0).unwrap();
+            assert_eq!(offset_for(100, 24, 480.0, top), offset);
+        }
+        assert_eq!(offset_for(100, 24, 480.0, -50.0), 100, "above the track");
+        assert_eq!(offset_for(100, 24, 480.0, 9999.0), 0, "below the track");
+        assert_eq!(offset_for(0, 24, 480.0, 10.0), 0);
+    }
     #[test]
     fn thumb_is_absent_without_history() {
         let bar = ScrollBar {

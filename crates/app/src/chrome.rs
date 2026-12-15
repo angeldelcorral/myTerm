@@ -11,6 +11,8 @@ const ACCENT: (u8, u8, u8) = (0x89, 0xb4, 0xfa);
 const DIM: (u8, u8, u8) = (0x6c, 0x70, 0x86);
 /// Background of the active tab, a step lighter than the window.
 const TAB_FILL: (u8, u8, u8) = (0x31, 0x32, 0x44);
+/// Background of the tab being dragged, lighter than the active tab.
+const LIFTED_FILL: (u8, u8, u8) = (0x45, 0x47, 0x5a);
 /// The span index of the settings button, which is not a tab.
 pub const SETTINGS_BUTTON: usize = usize::MAX;
 /// The settings button at the left end of the bar: a cog.
@@ -27,6 +29,8 @@ const GEAR_SCALE: f32 = 2.0;
 const NEW_TAB: &str = "  +  ";
 /// Blank columns on each side of a tab's text.
 const PAD: &str = "    ";
+/// Marks every tab, where its number used to be.
+const BULLET: char = '\u{2022}';
 /// The end of a tab's text: the close button with air around it.
 const CLOSE_TAIL: &str = "  \u{00d7} ";
 /// Width of every tab's label field, in characters. Tabs are all this wide,
@@ -36,19 +40,16 @@ pub const MAX_LABEL: usize = 20;
 /// Height of the tab bar, in rows. The label sits in the middle of it.
 pub const BAR_ROWS: u16 = 2;
 
-/// A tab's text: its number counting from 1 and its label, with room around.
-fn tab_text(index: usize, label: &str) -> String {
+/// A tab's text: a bullet and its label, with room around. The bullet is
+/// bold on the active tab, because the whole run is.
+fn tab_text(label: &str) -> String {
     let name = if label.chars().count() > MAX_LABEL {
         let kept: String = label.chars().take(MAX_LABEL - 1).collect();
         format!("{kept}\u{2026}")
     } else {
         label.to_string()
     };
-    format!(
-        "{PAD}{} {name:<MAX_LABEL$}{CLOSE_TAIL}",
-        index + 1,
-        name = name
-    )
+    format!("{PAD}{BULLET} {name:<MAX_LABEL$}{CLOSE_TAIL}", name = name)
 }
 
 /// Where each visible tab sits in a bar `cols` wide: its index, first column
@@ -63,8 +64,7 @@ pub fn tab_spans(cols: usize, labels: &[String], active: usize) -> Vec<(usize, u
     let cols = cols - gear;
     let widths: Vec<usize> = labels
         .iter()
-        .enumerate()
-        .map(|(i, label)| tab_text(i, label).chars().count())
+        .map(|label| tab_text(label).chars().count())
         .collect();
     // The first visible tab is the leftmost one that still leaves room for
     // everything up to and including the active tab.
@@ -80,7 +80,7 @@ pub fn tab_spans(cols: usize, labels: &[String], active: usize) -> Vec<(usize, u
     let mut col = 0;
     for (index, label) in labels.iter().enumerate().skip(first) {
         let is_active = index == active;
-        let width = tab_text(index, label).chars().take(cols - col).count();
+        let width = tab_text(label).chars().take(cols - col).count();
         if width < widths[index] && !is_active {
             break;
         }
@@ -108,7 +108,7 @@ pub fn tab_at(spans: &[(usize, usize, usize)], col: usize) -> Option<usize> {
 /// Whether the tab at span `index` is drawn in full, close button included:
 /// every tab's text has the same width whatever its label.
 fn drawn_in_full(index: usize, width: usize) -> bool {
-    index != SETTINGS_BUTTON && width == tab_text(index, "").chars().count()
+    index != SETTINGS_BUTTON && width == tab_text("").chars().count()
 }
 
 /// The tab whose close button is at column `col` of the bar, if any. The
@@ -125,7 +125,19 @@ pub fn close_at(spans: &[(usize, usize, usize)], col: usize) -> Option<usize> {
 
 /// The tab bar for a window `cols` wide: one run per visible tab. The active
 /// tab is accented.
+#[cfg(test)]
 pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
+    tab_bar_dragging(cols, labels, active, None)
+}
+
+/// Like [`tab_bar`], while a tab is being dragged: `drag` is the dragged tab's
+/// position, drawn lifted so it is seen travelling.
+pub fn tab_bar_dragging(
+    cols: usize,
+    labels: &[String],
+    active: usize,
+    drag: Option<usize>,
+) -> Vec<Run> {
     tab_spans(cols, labels, active)
         .into_iter()
         .map(|(index, col, width)| {
@@ -154,16 +166,18 @@ pub fn tab_bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
                     scale: 1.0,
                 };
             }
+            let lifted = drag == Some(index);
             Run {
                 col,
                 row: 0,
-                text: tab_text(index, &labels[index])
-                    .chars()
-                    .take(width)
-                    .collect(),
+                text: tab_text(&labels[index]).chars().take(width).collect(),
                 color: if is_active { ACCENT } else { DIM },
                 bold: is_active,
-                fill: is_active.then_some(TAB_FILL),
+                fill: if lifted {
+                    Some(LIFTED_FILL)
+                } else {
+                    is_active.then_some(TAB_FILL)
+                },
                 rows: usize::from(BAR_ROWS),
                 scale: 1.0,
             }
@@ -232,6 +246,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_dragged_tab_is_drawn_lifted_and_the_active_one_is_bold() {
+        let names = labels(&["a", "b", "c"]);
+        let plain = tab_bar(200, &names, 2);
+        let drag = tab_bar_dragging(200, &names, 2, Some(2));
+        assert!(plain[3].text.contains("\u{2022} c"));
+        assert!(
+            plain[3].bold && !plain[1].bold,
+            "only the active tab is bold"
+        );
+        assert_ne!(plain[3].fill, drag[3].fill);
+        // The others are untouched.
+        assert_eq!(plain[1], drag[1]);
+        assert_eq!(plain[2], drag[2]);
+    }
+
     /// The bar without the settings button, which is not a tab.
     fn bar(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
         tab_bar(cols, labels, active).into_iter().skip(1).collect()
@@ -269,19 +299,21 @@ mod tests {
     }
 
     #[test]
-    fn each_tab_is_numbered_from_one_and_the_active_one_is_marked() {
+    fn each_tab_starts_with_a_bullet_and_only_the_active_one_is_bold() {
         let runs = bar(120, &labels(&["zsh", "bash", "fish"]), 1);
         let texts: Vec<String> = runs.iter().map(|x| x.text.clone()).collect();
         assert_eq!(
             texts,
             vec![
-                format!("    1 {:<20}  \u{00d7} ", "zsh"),
-                format!("    2 {:<20}  \u{00d7} ", "bash"),
-                format!("    3 {:<20}  \u{00d7} ", "fish"),
+                format!("    \u{2022} {:<20}  \u{00d7} ", "zsh"),
+                format!("    \u{2022} {:<20}  \u{00d7} ", "bash"),
+                format!("    \u{2022} {:<20}  \u{00d7} ", "fish"),
                 "  +  ".to_string()
             ]
         );
         assert!(runs.iter().all(|x| x.row == 0));
+        let bold: Vec<bool> = runs.iter().map(|x| x.bold).collect();
+        assert_eq!(&bold[..3], &[false, true, false]);
     }
 
     #[test]
@@ -359,7 +391,7 @@ mod tests {
         );
         assert_eq!(
             runs[0].text,
-            format!("    1 {}\u{2026}  \u{00d7} ", "/home/user/projects")
+            format!("    \u{2022} {}\u{2026}  \u{00d7} ", "/home/user/projects")
         );
     }
 

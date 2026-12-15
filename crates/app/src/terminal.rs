@@ -219,6 +219,34 @@ impl Terminal {
             .is_some_and(|at| at.elapsed() < BAR_SHOWN)
     }
 
+    /// Where the view sits in the history, or `None` when there is none to
+    /// scroll (nothing scrolled off yet, or a full-screen program).
+    pub fn scroll_state(&self) -> Option<ScrollBar> {
+        let parser = self.lock();
+        let grid = parser.grid();
+        if grid.is_alt() || grid.scrollback_len() == 0 {
+            return None;
+        }
+        let mut view = self.view.borrow_mut();
+        view.sync(grid);
+        Some(ScrollBar {
+            history: grid.scrollback_len(),
+            offset: view.offset(),
+        })
+    }
+
+    /// Scroll to `offset` lines back (0 is the live screen) and show the bar.
+    pub fn scroll_to(&self, offset: usize) {
+        self.show_bar();
+        let parser = self.lock();
+        self.view.borrow_mut().set_offset(offset, parser.grid());
+    }
+
+    /// Show the scroll bar for a while.
+    pub fn show_bar(&self) {
+        self.wheel_at.set(Some(Instant::now()));
+    }
+
     /// Scroll the history: positive `lines` go towards older output.
     pub fn scroll_lines(&self, lines: i32) {
         self.wheel_at.set(Some(Instant::now()));

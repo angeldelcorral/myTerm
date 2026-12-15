@@ -114,6 +114,27 @@ impl Tabs {
         exists
     }
 
+    /// Move the tab at `from` to position `to`, shifting the ones between.
+    /// The active tab stays the same tab. Returns false when either index is
+    /// out of range or they are equal.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return false;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = if self.active == from {
+            to
+        } else if from < self.active && self.active <= to {
+            self.active - 1
+        } else if to <= self.active && self.active < from {
+            self.active + 1
+        } else {
+            self.active
+        };
+        true
+    }
+
     /// Split the focused pane of the active tab inside `area` and return the
     /// new pane's id, or `None` when the pane is too small to split.
     pub fn split(&mut self, axis: Axis, area: Rect) -> Option<PaneId> {
@@ -231,6 +252,33 @@ mod tests {
         cols: 81,
         rows: 25,
     };
+
+    #[test]
+    fn moving_a_tab_reorders_and_the_active_tab_stays_the_same_tab() {
+        let (mut t, a) = Tabs::new();
+        let b = t.new_tab();
+        let c = t.new_tab();
+        // order a b c, active c
+        let order = |t: &Tabs| (0..t.len()).map(|i| t.panes_of(i)[0]).collect::<Vec<_>>();
+        assert_eq!(order(&t), vec![a, b, c]);
+        assert!(t.move_tab(2, 0));
+        assert_eq!(order(&t), vec![c, a, b]);
+        assert_eq!(t.focused(), Some(c), "the dragged active tab stays active");
+        assert!(t.move_tab(1, 2));
+        assert_eq!(order(&t), vec![c, b, a]);
+        assert_eq!(t.focused(), Some(c));
+        assert!(t.select(1));
+        assert!(t.move_tab(0, 2));
+        assert_eq!(order(&t), vec![b, a, c]);
+        assert_eq!(
+            t.focused(),
+            Some(b),
+            "a tab moved past the active one keeps it"
+        );
+        assert!(!t.move_tab(1, 1));
+        assert!(!t.move_tab(0, 9));
+        assert!(!t.move_tab(9, 0));
+    }
 
     #[test]
     fn starts_with_one_tab_and_one_focused_pane() {

@@ -100,11 +100,13 @@ impl Grid {
     }
 
     /// The selected text: lines joined by newlines, trailing blanks trimmed.
+    /// A line that wrapped at the edge continues in the next one without a
+    /// newline, so the text is copied as it was written.
     pub fn selection_text(&self, selection: &Selection) -> String {
         let Some((start, end)) = self.selection_span(selection) else {
             return String::new();
         };
-        let mut lines = Vec::new();
+        let mut out = String::new();
         for abs in start.0..=end.0 {
             let Some(line) = self.line_at(abs) else {
                 continue;
@@ -121,9 +123,17 @@ impl Grid {
                 .take((to + 1).saturating_sub(from))
                 .map(|cell| cell.ch)
                 .collect();
-            lines.push(text.trim_end().to_string());
+            let wraps = abs != end.0 && line.last().is_some_and(|cell| cell.wrap);
+            if wraps {
+                out.push_str(&text);
+            } else {
+                out.push_str(text.trim_end());
+                if abs != end.0 {
+                    out.push('\n');
+                }
+            }
         }
-        lines.join("\n")
+        out
     }
 
     /// Column of the last character of `row` that is not blank, if any.
@@ -208,6 +218,21 @@ mod tests {
         let g = grid_with(&["one", "two", "three"], 10, 5, 10);
         let s = select(&g, (0, 1), (2, 2), Granularity::Cell);
         assert_eq!(g.selection_text(&s), "ne\ntwo\nthr");
+    }
+
+    #[test]
+    fn a_wrapped_line_is_copied_without_a_newline_where_it_was_cut() {
+        // "abcdefghij" wrapped at 5 columns, then a line that did not wrap.
+        let g = grid_with(&["abcdefghij", "xy"], 5, 4, 10);
+        let all = select(&g, (0, 0), (2, 1), Granularity::Cell);
+        assert_eq!(g.selection_text(&all), "abcdefghij\nxy");
+        // Ending inside the first piece copies just that piece.
+        let first = select(&g, (0, 1), (0, 3), Granularity::Cell);
+        assert_eq!(g.selection_text(&first), "bcd");
+        // Spaces at the cut are text: they are kept when the line goes on.
+        let spaced = grid_with(&["ab   cdef"], 5, 3, 10);
+        let s = select(&spaced, (0, 0), (1, 3), Granularity::Cell);
+        assert_eq!(spaced.selection_text(&s), "ab   cdef");
     }
 
     #[test]

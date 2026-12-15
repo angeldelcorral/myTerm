@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-15
+
+### Fixed
+
+- Copying a selection no longer inserts a line break where a long line wrapped
+  at the edge (or was split by a resize): the text is copied as it was
+  written. Lines that ended with Enter are still separated.
+
 ## [1.2.1] - 2026-12-15
 
 ### Fixed

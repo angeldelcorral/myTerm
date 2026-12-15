@@ -157,6 +157,12 @@ impl Terminal {
         if self.size == (cols, rows) {
             return;
         }
+        // Lines are laid out again for a new width, so line numbers and the
+        // place in the history no longer mean what they did.
+        if self.size.0 != cols {
+            self.selection.set(None);
+            self.view.borrow_mut().reset();
+        }
         self.size = (cols, rows);
         if let Err(err) = self.pty.resize(cols, rows) {
             eprintln!("myterm: failed to resize pty: {err}");

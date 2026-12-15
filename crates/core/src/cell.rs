@@ -34,6 +34,9 @@ pub struct Attrs {
 pub struct Cell {
     pub ch: char,
     pub attrs: Attrs,
+    /// Set on the last cell of a line that continues on the next one because
+    /// the text reached the edge, so resizing can join and split it again.
+    pub wrap: bool,
 }
 
 impl Default for Cell {
@@ -41,6 +44,7 @@ impl Default for Cell {
         Self {
             ch: ' ',
             attrs: Attrs::default(),
+            wrap: false,
         }
     }
 }
@@ -48,7 +52,11 @@ impl Default for Cell {
 impl Cell {
     /// Create a cell with the given character and attributes.
     pub fn new(ch: char, attrs: Attrs) -> Self {
-        Self { ch, attrs }
+        Self {
+            ch,
+            attrs,
+            wrap: false,
+        }
     }
 
     /// True when the cell holds a plain space with default attributes.

@@ -233,6 +233,11 @@ impl Grid {
     /// Print a character at the cursor, wrapping to the next line if needed.
     pub fn put_char(&mut self, ch: char) {
         if self.cursor_col >= self.cols {
+            // The text reached the edge: this line goes on in the next one.
+            let row = self.cursor_row.min(self.rows - 1);
+            if let Some(last) = self.screen[row].last_mut() {
+                last.wrap = true;
+            }
             self.newline();
         }
         if self.cursor_row >= self.rows {
@@ -578,13 +583,49 @@ impl Grid {
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
     }
+    /// Replace the history with `lines`, keeping at most the capacity.
+    fn set_scrollback(&mut self, lines: Vec<Vec<Cell>>) {
+        self.scrollback = lines.into();
+        while self.scrollback.len() > self.scrollback_capacity {
+            self.scrollback.pop_front();
+            self.base_line += 1;
+        }
+    }
+
+    /// Resize to `cols` by `rows`. Lines that wrapped at the edge are joined and
+    /// split again for the new width, so text comes back when the width does.
+    /// The alternate screen, which programs redraw, is only cut or padded.
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let cols = cols.max(1);
         let rows = rows.max(1);
+        let rewrap = cols != self.cols;
         let Some(mut hidden) = self.alt.take() else {
+            if rewrap {
+                let history = std::mem::take(&mut self.scrollback).into();
+                let screen = std::mem::take(&mut self.screen);
+                let done = reflow(
+                    history,
+                    screen,
+                    (self.cursor_row, self.cursor_col),
+                    cols,
+                    rows,
+                );
+                self.set_scrollback(done.scrollback);
+                self.screen = done.screen;
+                (self.cursor_row, self.cursor_col) = done.cursor;
+            }
             self.resize_shown(cols, rows, true);
             return;
         };
+        if rewrap {
+            let history = std::mem::take(&mut self.scrollback).into();
+            let screen = std::mem::take(&mut hidden.screen);
+            let (row, col, _) = self.saved_cursor;
+            let done = reflow(history, screen, (row, col), cols, rows);
+            self.set_scrollback(done.scrollback);
+            hidden.screen = done.screen;
+            (self.saved_cursor.0, self.saved_cursor.1) = done.cursor;
+        }
         // The main screen is out of sight: keep its bottom lines, send the rest
         // to the history, and let the alternate one resize without feeding it.
         for line in hidden.screen.iter_mut() {
@@ -615,9 +656,221 @@ impl Grid {
     }
 }
 
+/// The lines and cursor after [`reflow`].
+struct Reflowed {
+    scrollback: Vec<Vec<Cell>>,
+    screen: Vec<Vec<Cell>>,
+    cursor: (usize, usize),
+}
+
+/// Lay the history and the screen out again for `cols` columns and `rows`
+/// rows. Consecutive lines joined by a wrap mark are one logical line, which is
+/// split again at the new width. The screen keeps its place in the text; it only
+/// moves down when what it holds no longer fits.
+fn reflow(
+    history: Vec<Vec<Cell>>,
+    screen: Vec<Vec<Cell>>,
+    cursor: (usize, usize),
+    cols: usize,
+    rows: usize,
+) -> Reflowed {
+    let screen_top = history.len();
+    let cursor_line = screen_top + cursor.0.min(screen.len().saturating_sub(1));
+    let lines: Vec<Vec<Cell>> = history.into_iter().chain(screen).collect();
+    let mut out: Vec<Vec<Cell>> = Vec::with_capacity(lines.len());
+    let (mut new_cursor, mut new_top) = ((0, 0), 0);
+    let mut i = 0;
+    while i < lines.len() {
+        let first_out = out.len();
+        let mut cells: Vec<Cell> = Vec::new();
+        let (mut cursor_at, mut top_at) = (None, None);
+        loop {
+            if i == cursor_line {
+                cursor_at = Some(cells.len() + cursor.1);
+            }
+            if i == screen_top {
+                top_at = Some(cells.len());
+            }
+            let wraps = lines[i].last().is_some_and(|cell| cell.wrap);
+            cells.extend_from_slice(&lines[i]);
+            i += 1;
+            if !wraps || i >= lines.len() {
+                break;
+            }
+        }
+        for cell in &mut cells {
+            cell.wrap = false;
+        }
+        // Blank space after the text is not text, except up to the cursor.
+        let keep = cursor_at.map_or(0, |at| at.min(cells.len()));
+        while cells.len() > keep && cells.last().is_some_and(Cell::is_blank) {
+            cells.pop();
+        }
+        // A cursor just past a full line waits at its edge (the pending wrap)
+        // instead of opening a new row.
+        let pending = |at: usize| at > 0 && at.is_multiple_of(cols) && at >= cells.len();
+        let wanted = cursor_at.map_or(1, |at| at / cols + 1 - usize::from(pending(at)));
+        let count = cells.len().div_ceil(cols).max(1).max(wanted);
+        for part in 0..count {
+            let from = (part * cols).min(cells.len());
+            let to = (from + cols).min(cells.len());
+            let mut line = cells[from..to].to_vec();
+            line.resize(cols, Cell::default());
+            if (part + 1) * cols < cells.len() {
+                line[cols - 1].wrap = true;
+            }
+            out.push(line);
+        }
+        if let Some(at) = cursor_at {
+            new_cursor = if pending(at) {
+                (first_out + at / cols - 1, cols)
+            } else {
+                (first_out + at / cols, at % cols)
+            };
+        }
+        if let Some(at) = top_at {
+            new_top = first_out + at / cols;
+        }
+    }
+    // The screen starts where it did, and moves down only to keep the cursor
+    // and the last line with text in view.
+    let last_text = out
+        .iter()
+        .rposition(|line| !line.iter().all(Cell::is_blank))
+        .map_or(0, |index| index + 1);
+    let end = last_text.max(new_cursor.0 + 1);
+    let start = new_top.max(end.saturating_sub(rows));
+    while out.len() < start + rows {
+        out.push(vec![Cell::default(); cols]);
+    }
+    let mut screen = out.split_off(start);
+    screen.truncate(rows);
+    Reflowed {
+        scrollback: out,
+        screen,
+        cursor: (new_cursor.0 - start, new_cursor.1),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write(g: &mut Grid, text: &str) {
+        for ch in text.chars() {
+            if ch == '\n' {
+                g.carriage_return();
+                g.line_feed();
+            } else {
+                g.put_char(ch);
+            }
+        }
+    }
+
+    fn row_text(line: &[Cell]) -> String {
+        line.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    fn rows_of(g: &Grid) -> Vec<String> {
+        g.screen().iter().map(|l| row_text(l)).collect()
+    }
+
+    #[test]
+    fn narrowing_wraps_a_line_and_widening_joins_it_back() {
+        let mut g = Grid::new(10, 4, 100);
+        write(&mut g, "abcdefghij\nxy");
+        g.resize(5, 4);
+        assert_eq!(rows_of(&g), ["abcde", "fghij", "xy", ""]);
+        g.resize(10, 4);
+        assert_eq!(rows_of(&g), ["abcdefghij", "xy", "", ""]);
+    }
+
+    #[test]
+    fn text_cut_by_a_narrow_window_is_back_at_the_original_width() {
+        let mut g = Grid::new(20, 3, 100);
+        write(&mut g, "0123456789abcdefghij\nshort");
+        g.resize(4, 3);
+        g.resize(20, 3);
+        assert_eq!(rows_of(&g), ["0123456789abcdefghij", "short", ""]);
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_text_when_the_line_wraps() {
+        let mut g = Grid::new(10, 4, 100);
+        write(&mut g, "abcdefgh");
+        assert_eq!(g.cursor(), (0, 8));
+        g.resize(5, 4);
+        assert_eq!(g.cursor(), (1, 3));
+        g.resize(10, 4);
+        assert_eq!(g.cursor(), (0, 8));
+    }
+
+    #[test]
+    fn lines_that_did_not_wrap_stay_apart() {
+        let mut g = Grid::new(4, 4, 100);
+        write(&mut g, "ab\ncd");
+        g.resize(10, 4);
+        assert_eq!(rows_of(&g), ["ab", "cd", "", ""]);
+    }
+
+    #[test]
+    fn the_history_is_laid_out_again_too() {
+        let mut g = Grid::new(10, 2, 100);
+        write(&mut g, "abcdefghij\nsecond\nthird");
+        assert_eq!(g.scrollback_len(), 1);
+        g.resize(5, 2);
+        let history: Vec<String> = g.scrollback().iter().map(|l| row_text(l)).collect();
+        assert_eq!(history, ["abcde", "fghij", "secon"]);
+        assert_eq!(rows_of(&g), ["d", "third"]);
+    }
+
+    #[test]
+    fn a_line_split_across_the_history_and_the_screen_joins_again() {
+        let mut g = Grid::new(5, 2, 100);
+        write(&mut g, "abcdefghij\nxy");
+        // "abcde" is in the history, "fghij" and "xy" on the screen.
+        assert_eq!(g.scrollback_len(), 1);
+        g.resize(10, 2);
+        assert_eq!(rows_of(&g), ["abcdefghij", "xy"]);
+        assert_eq!(g.scrollback_len(), 0);
+    }
+
+    #[test]
+    fn the_screen_scrolls_to_keep_the_cursor_when_wrapped_text_needs_more_rows() {
+        let mut g = Grid::new(10, 3, 100);
+        write(&mut g, "abcdefghij");
+        g.carriage_return();
+        g.line_feed();
+        write(&mut g, "prompt");
+        g.resize(5, 3);
+        // Three lines of text on a three-row screen; nothing was lost.
+        let all: Vec<String> = g
+            .scrollback()
+            .iter()
+            .map(|l| row_text(l))
+            .chain(rows_of(&g))
+            .collect();
+        assert_eq!(all, ["abcde", "fghij", "promp", "t"]);
+        assert_eq!(g.cursor().0, 2);
+    }
+
+    #[test]
+    fn the_alternate_screen_is_only_cut_and_the_main_one_comes_back_rewrapped() {
+        let mut g = Grid::new(10, 3, 100);
+        write(&mut g, "abcdefghij");
+        g.enter_alt();
+        g.set_cursor(1, 1);
+        write(&mut g, "vim");
+        g.resize(5, 3);
+        assert_eq!(rows_of(&g), ["vim", "", ""]);
+        g.resize(10, 3);
+        g.leave_alt();
+        assert_eq!(rows_of(&g)[0], "abcdefghij");
+    }
 
     #[test]
     fn prints_and_wraps() {

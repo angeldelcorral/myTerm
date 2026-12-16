@@ -46,6 +46,9 @@ fn ss3_letter(letter: char, mods: ModifiersState) -> Vec<u8> {
 
 fn named_key(key: NamedKey, mods: ModifiersState, app: bool) -> Option<Vec<u8>> {
     Some(match key {
+        // Shift+Enter sends ESC CR (the same as Alt+Enter) so programs such as
+        // chat prompts and editors can tell it from a plain Enter and insert a newline.
+        NamedKey::Enter if mods.shift_key() => b"\x1b\r".to_vec(),
         NamedKey::Enter => b"\r".to_vec(),
         NamedKey::Backspace => b"\x7f".to_vec(),
         NamedKey::Tab if mods.shift_key() => b"\x1b[Z".to_vec(),
@@ -194,6 +197,15 @@ mod tests {
             named(NamedKey::Tab, ModifiersState::SHIFT),
             Some(b"\x1b[Z".to_vec())
         );
+    }
+
+    #[test]
+    fn shift_enter_sends_escape_then_return() {
+        assert_eq!(
+            named(NamedKey::Enter, ModifiersState::SHIFT),
+            Some(b"\x1b\r".to_vec())
+        );
+        assert_eq!(named(NamedKey::Enter, NONE), Some(b"\r".to_vec()));
     }
 
     #[test]

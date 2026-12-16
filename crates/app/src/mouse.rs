@@ -8,6 +8,7 @@ use myterm_core::layout::{zone_at, zone_rect, Axis, PaneId, Rect, Zone};
 use myterm_core::mouse::{encode, Button, MouseEvent, MouseKind};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
+use winit::window::CursorIcon;
 
 use crate::pointer::{self, Clicks, Hit, Wheel};
 use crate::renderer::{offset_for, thumb, BAR_GRAB};
@@ -61,6 +62,21 @@ pub struct PointerState {
     reported: Option<(u16, u16)>,
     /// When a selection drag last scrolled its pane past the pane's edge.
     scrolled_at: Option<Instant>,
+    /// The pointer shape last given to the window.
+    icon: CursorIcon,
+}
+
+/// The shape of the pointer: an open hand over something that can be picked
+/// up, a closed one while carrying it.
+pub fn cursor_icon(grab: Grab, over: Hit) -> CursorIcon {
+    match grab {
+        Grab::Pane { .. } | Grab::Tab { .. } => CursorIcon::Grabbing,
+        Grab::None => match over {
+            Hit::PaneHeader(..) | Hit::Tab(_) => CursorIcon::Grab,
+            _ => CursorIcon::Default,
+        },
+        _ => CursorIcon::Default,
+    }
 }
 
 /// What is still held after `button` goes up: a drag ends with the button that
@@ -184,6 +200,35 @@ impl App {
     }
 
     pub fn on_cursor_moved(&mut self, x: f64, y: f64) {
+        self.move_pointer(x, y);
+        self.update_cursor_icon();
+    }
+
+    /// Give the window the pointer shape that fits what is under it.
+    fn update_cursor_icon(&mut self) {
+        let over = match self.pointer.cell {
+            // The cog and the `+` are buttons, not tabs to carry.
+            Some(cell) if !self.overlay_open() => match self.hit_at(cell) {
+                Hit::Tab(index) if index >= self.tabs.len() => Hit::Nothing,
+                hit => hit,
+            },
+            _ => Hit::Nothing,
+        };
+        let grab = if self.overlay_open() {
+            Grab::None
+        } else {
+            self.pointer.grab
+        };
+        let icon = cursor_icon(grab, over);
+        if icon != self.pointer.icon {
+            self.pointer.icon = icon;
+            if let Some(window) = &self.window {
+                window.set_cursor(icon);
+            }
+        }
+    }
+
+    fn move_pointer(&mut self, x: f64, y: f64) {
         let Some((cell_size, size)) = self.cell_metrics() else {
             return;
         };
@@ -287,6 +332,7 @@ impl App {
             if state == ElementState::Released {
                 self.pointer.grab = Grab::None;
             }
+            self.update_cursor_icon();
             return;
         }
         let Some(mapped) = mapped(button) else {
@@ -296,6 +342,7 @@ impl App {
             ElementState::Pressed => self.on_press(event_loop, mapped),
             ElementState::Released => self.on_release(mapped),
         }
+        self.update_cursor_icon();
     }
 
     fn on_press(&mut self, event_loop: &ActiveEventLoop, button: Button) {
@@ -588,6 +635,31 @@ mod tests {
             cols: 10,
             rows: 5,
         }
+    }
+
+    #[test]
+    fn the_pointer_is_an_open_hand_over_a_header_and_a_closed_one_while_carrying() {
+        let header = Hit::PaneHeader(1, rect());
+        let carrying = Grab::Pane {
+            pane: 1,
+            drop: None,
+        };
+        assert_eq!(cursor_icon(Grab::None, header), CursorIcon::Grab);
+        assert_eq!(cursor_icon(Grab::None, Hit::Tab(0)), CursorIcon::Grab);
+        assert_eq!(
+            cursor_icon(Grab::None, Hit::PaneClose(1)),
+            CursorIcon::Default
+        );
+        assert_eq!(
+            cursor_icon(Grab::None, Hit::Pane(1, rect())),
+            CursorIcon::Default
+        );
+        assert_eq!(cursor_icon(carrying, Hit::Nothing), CursorIcon::Grabbing);
+        let tab = Grab::Tab {
+            index: 0,
+            origin: 0,
+        };
+        assert_eq!(cursor_icon(tab, Hit::Nothing), CursorIcon::Grabbing);
     }
 
     #[test]

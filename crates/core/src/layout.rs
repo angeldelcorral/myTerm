@@ -152,8 +152,22 @@ fn collect(node: &Node, area: Rect, rects: &mut Vec<(PaneId, Rect)>, dividers: &
     }
 }
 
-/// Replace the leaf `target` with a split holding it and `new`.
-fn split_leaf(node: &mut Node, target: PaneId, axis: Axis, new: PaneId) -> bool {
+/// How many equal shares `node` takes in a row of splits on `axis`: every
+/// leaf, and every split on the other axis, counts as one.
+fn shares(node: &Node, axis: Axis) -> u32 {
+    match node {
+        Node::Split {
+            axis: own, a, b, ..
+        } if *own == axis => shares(a, axis) + shares(b, axis),
+        _ => 1,
+    }
+}
+
+/// Replace the leaf `target` with a split holding it and `new`, then give the
+/// panes of the row of same-axis splits around it equal space. `None` when
+/// `target` is not in this subtree; `Some(true)` while every split from the
+/// new one up to `node` is on `axis`, which are the ones to even out.
+fn split_leaf(node: &mut Node, target: PaneId, axis: Axis, new: PaneId) -> Option<bool> {
     if matches!(node, Node::Leaf(p) if *p == target) {
         *node = Node::Split {
             axis,
@@ -161,13 +175,24 @@ fn split_leaf(node: &mut Node, target: PaneId, axis: Axis, new: PaneId) -> bool 
             a: Box::new(Node::Leaf(target)),
             b: Box::new(Node::Leaf(new)),
         };
-        return true;
+        return Some(true);
     }
-    match node {
-        Node::Leaf(_) => false,
-        Node::Split { a, b, .. } => {
-            split_leaf(a, target, axis, new) || split_leaf(b, target, axis, new)
-        }
+    let Node::Split {
+        axis: own,
+        ratio,
+        a,
+        b,
+    } = node
+    else {
+        return None;
+    };
+    let in_row = split_leaf(a, target, axis, new).or_else(|| split_leaf(b, target, axis, new))?;
+    if in_row && *own == axis {
+        let (first, second) = (shares(a, axis), shares(b, axis));
+        *ratio = first as f32 / (first + second) as f32;
+        Some(true)
+    } else {
+        Some(false)
     }
 }
 
@@ -341,7 +366,7 @@ impl Layout {
             Axis::SideBySide => current.cols > 2 * MIN_COLS,
             Axis::Stacked => current.rows > 2 * MIN_ROWS,
         };
-        if !fits || !split_leaf(&mut self.root, self.focused, axis, new_pane) {
+        if !fits || split_leaf(&mut self.root, self.focused, axis, new_pane).is_none() {
             return false;
         }
         self.focused = new_pane;
@@ -634,6 +659,37 @@ mod tests {
         assert!(l.split(Axis::SideBySide, 2, wide));
         assert!(!l.toggle_split(wide));
         assert_eq!(l.dividers(wide)[0].axis, Axis::SideBySide);
+    }
+
+    #[test]
+    fn panes_in_a_row_of_splits_get_the_same_space() {
+        let a = area(100, 40);
+        let mut l = Layout::new(1);
+        assert!(l.split(Axis::SideBySide, 2, a));
+        assert!(l.split(Axis::SideBySide, 3, a));
+        let widths: Vec<u16> = [1, 2, 3].iter().map(|p| rect_of(&l, a, *p).cols).collect();
+        assert!(
+            widths.iter().all(|w| (32..=33).contains(w)),
+            "a third of the width each: {widths:?}"
+        );
+        let mut l = Layout::new(1);
+        assert!(l.split(Axis::Stacked, 2, a));
+        assert!(l.split(Axis::Stacked, 3, a));
+        let heights: Vec<u16> = [1, 2, 3].iter().map(|p| rect_of(&l, a, *p).rows).collect();
+        assert!(
+            heights.iter().all(|h| (12..=13).contains(h)),
+            "a third of the height each: {heights:?}"
+        );
+    }
+
+    #[test]
+    fn splitting_the_other_way_leaves_the_row_alone() {
+        let a = area(101, 40);
+        let mut l = Layout::new(1);
+        assert!(l.split(Axis::SideBySide, 2, a));
+        let before = rect_of(&l, a, 1);
+        assert!(l.split(Axis::Stacked, 3, a));
+        assert_eq!(rect_of(&l, a, 1), before);
     }
 
     #[test]

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-16
+
+### Added
+
+- `Ctrl+Shift+R` (`Cmd+Shift+R` on macOS) turns the split that holds the focused
+  pane from side by side to stacked, or back (`toggle-split` in `[keys]`).
+
+### Changed
+
+- Every pane now has the same margin around its text: one column on each side
+  and half a row above and below. The window itself no longer adds its own
+  margin, so a single pane and a split one look alike.
+
 ## [1.2.4] - 2026-12-15
 
 ### Added

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-16
+
+### Added
+
+- Every pane has a header with the program or folder it shows and a close
+  button. Drag the header onto the side of another pane to move the pane there,
+  or onto the middle to swap the two.
+- The pointer becomes an open hand over a pane header or a tab, and a closed one
+  while one is being dragged.
+
+### Changed
+
+- Panes that share a row of splits get equal space: three side by side take a
+  third of the width each.
+- The active pane no longer has a border and the dividers next to it are no
+  longer accented; the active pane is the sharp one.
+
 ## [1.2.5] - 2026-12-16
 
 ### Added

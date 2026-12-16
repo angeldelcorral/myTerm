@@ -4,7 +4,7 @@
 //! unique across every tab, so the application can use the same id for the
 //! session that runs in a pane.
 
-use crate::layout::{Axis, Direction, Layout, PaneId, Rect};
+use crate::layout::{Axis, Direction, Layout, PaneId, Rect, Zone};
 
 /// What closing a pane did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,6 +233,14 @@ impl Tabs {
             .get_mut(self.active)?
             .layout
             .drag_divider(area, divider, to)
+    }
+
+    /// Move `pane` of the active tab next to `onto`, or trade places with it;
+    /// see [`Layout::move_pane`].
+    pub fn move_pane(&mut self, pane: PaneId, onto: PaneId, zone: Zone, area: Rect) -> bool {
+        self.tabs
+            .get_mut(self.active)
+            .is_some_and(|tab| tab.layout.move_pane(pane, onto, zone, area))
     }
 
     /// Move the focus within the active tab. Returns false when it did not move.

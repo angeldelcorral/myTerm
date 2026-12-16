@@ -349,7 +349,9 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   - The wheel scrolls back through the history (3 lines per notch); typing, or
     pasting, returns to the live screen.
   - Click a tab to select it, click a pane to focus it, and drag the line between
-    two panes to resize them.
+    two panes to resize them. Every pane has a header: click its `×` to close
+    the pane, or drag the header onto another pane to move it beside that pane
+    (drop on a side) or swap places with it (drop on the middle).
   - Programs that ask for the mouse (`CSI ? 1000`, `1002` or `1003`, with `1006`
     for SGR) receive clicks, drags and the wheel instead. Hold `Shift` to select
     text anyway.

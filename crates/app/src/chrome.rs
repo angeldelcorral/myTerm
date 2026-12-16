@@ -5,6 +5,7 @@
 
 use myterm_core::layout::{Axis, Divider, Rect};
 
+use crate::pointer::HEADER_ROWS;
 use crate::renderer::{Rule, Run};
 
 const ACCENT: (u8, u8, u8) = (0x89, 0xb4, 0xfa);
@@ -43,6 +44,15 @@ const CLOSE_TAIL: &str = "  \u{00d7} ";
 /// Width of every tab's label field, in characters. Tabs are all this wide,
 /// whatever they show.
 pub const MAX_LABEL: usize = 20;
+
+/// Background of the header of the pane that has the keyboard.
+const HEADER_FOCUSED: (u8, u8, u8) = TAB_FILL;
+/// Background of the header of the other panes.
+const HEADER_FILL: (u8, u8, u8) = (0x27, 0x28, 0x39);
+/// Background of the zone a dragged pane would land in.
+const DROP_FILL: (u8, u8, u8) = (0x3b, 0x4f, 0x7a);
+/// Columns the close button of a pane's header takes: the `x` with air around.
+const HEADER_CLOSE_COLS: u16 = 3;
 
 /// Height of the tab bar, in rows. The label sits in the middle of it.
 pub const BAR_ROWS: u16 = 2;
@@ -213,27 +223,70 @@ pub fn tab_dots(cols: usize, labels: &[String], active: usize) -> Vec<Run> {
         .collect()
 }
 
-/// Whether `focused` borders the divider, so the line can be accented.
-fn touches(divider: &Divider, focused: Rect) -> bool {
-    let (d, f) = (divider.rect, focused);
-    let end = |start: u16, len: u16| u32::from(start) + u32::from(len);
-    let overlap = |a: u16, alen: u16, b: u16, blen: u16| {
-        u32::from(a) < end(b, blen) && u32::from(b) < end(a, alen)
+/// Whether column `col` of a pane `rect`'s header is on its close button.
+pub fn header_close_at(rect: Rect, col: u16) -> bool {
+    let end = u32::from(rect.col) + u32::from(rect.cols);
+    rect.cols > HEADER_CLOSE_COLS
+        && u32::from(col) + u32::from(HEADER_CLOSE_COLS) >= end
+        && u32::from(col) < end
+}
+
+/// The header of the pane at `rect`: its `label` on the left and the close
+/// button on the right, over the pane's whole width. `lifted` while the pane
+/// is being dragged.
+pub fn pane_header(rect: Rect, label: &str, focused: bool, lifted: bool) -> Run {
+    let cols = usize::from(rect.cols);
+    let tail = if cols > usize::from(HEADER_CLOSE_COLS) {
+        " \u{00d7} "
+    } else {
+        ""
     };
-    match divider.axis {
-        Axis::SideBySide => {
-            overlap(f.row, f.rows, d.row, d.rows)
-                && (end(f.col, f.cols) == u32::from(d.col) || u32::from(f.col) == end(d.col, 1))
+    let room = cols.saturating_sub(tail.chars().count() + 2);
+    let name: String = if label.chars().count() > room {
+        let kept: String = label.chars().take(room.saturating_sub(1)).collect();
+        if room == 0 {
+            String::new()
+        } else {
+            format!("{kept}\u{2026}")
         }
-        Axis::Stacked => {
-            overlap(f.col, f.cols, d.col, d.cols)
-                && (end(f.row, f.rows) == u32::from(d.row) || u32::from(f.row) == end(d.row, 1))
-        }
+    } else {
+        label.to_string()
+    };
+    let text = format!("  {name:<room$}{tail}");
+    Run {
+        col: usize::from(rect.col),
+        row: usize::from(rect.row),
+        text: text.chars().take(cols).collect(),
+        color: if focused { ACCENT } else { DIM },
+        bold: focused,
+        fill: Some(if lifted {
+            LIFTED_FILL
+        } else if focused {
+            HEADER_FOCUSED
+        } else {
+            HEADER_FILL
+        }),
+        rows: usize::from(HEADER_ROWS),
+        scale: 1.0,
     }
 }
 
-/// The lines between panes. Those touching the focused pane are accented.
-pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Rule> {
+/// A block over `rect` that shows where a dragged pane would land.
+pub fn drop_zone(rect: Rect) -> Run {
+    Run {
+        col: usize::from(rect.col),
+        row: usize::from(rect.row),
+        text: " ".repeat(usize::from(rect.cols)),
+        color: ACCENT,
+        bold: false,
+        fill: Some(DROP_FILL),
+        rows: usize::from(rect.rows),
+        scale: 1.0,
+    }
+}
+
+/// The lines between panes, all alike.
+pub fn dividers(dividers: &[Divider]) -> Vec<Rule> {
     dividers
         .iter()
         .map(|divider| {
@@ -245,11 +298,7 @@ pub fn dividers(dividers: &[Divider], focused: Rect) -> Vec<Rule> {
                 cols: if vertical { 1 } else { usize::from(rect.cols) },
                 rows: if vertical { usize::from(rect.rows) } else { 1 },
                 vertical,
-                color: if touches(divider, focused) {
-                    ACCENT
-                } else {
-                    DIM
-                },
+                color: DIM,
             }
         })
         .collect()
@@ -272,6 +321,42 @@ mod tests {
             cols,
             rows,
         }
+    }
+
+    #[test]
+    fn a_pane_header_spans_its_width_with_the_label_and_a_close_button() {
+        let rect = r(10, 2, 30, 20);
+        let header = pane_header(rect, "zsh", true, false);
+        assert_eq!(
+            (header.col, header.row, header.rows),
+            (10, 2, usize::from(HEADER_ROWS))
+        );
+        assert_eq!(header.text.chars().count(), 30);
+        assert!(header.text.starts_with("  zsh"));
+        assert!(header.text.ends_with(" \u{00d7} "));
+        assert!(header.bold);
+        assert_ne!(header.fill, pane_header(rect, "zsh", false, false).fill);
+        assert_ne!(header.fill, pane_header(rect, "zsh", true, true).fill);
+        let long = pane_header(r(0, 0, 12, 5), "a-very-long-name", false, false);
+        assert_eq!(long.text.chars().count(), 12);
+        assert!(long.text.contains('\u{2026}'), "a long label is cut");
+        assert!(long.text.ends_with(" \u{00d7} "), "the button stays");
+    }
+
+    #[test]
+    fn the_close_button_is_the_last_three_columns_of_a_header() {
+        let rect = r(10, 2, 30, 20);
+        assert!(header_close_at(rect, 37) && header_close_at(rect, 39));
+        assert!(!header_close_at(rect, 36) && !header_close_at(rect, 40));
+        assert!(!header_close_at(r(0, 0, 3, 5), 1), "no room for a button");
+    }
+
+    #[test]
+    fn a_drop_zone_covers_the_cells_it_marks() {
+        let zone = drop_zone(r(5, 3, 20, 8));
+        assert_eq!((zone.col, zone.row, zone.rows), (5, 3, 8));
+        assert_eq!(zone.text.chars().count(), 20);
+        assert!(zone.fill.is_some());
     }
 
     #[test]
@@ -467,7 +552,7 @@ mod tests {
             axis: Axis::SideBySide,
             rect: r(40, 1, 1, 3),
         };
-        let rules = dividers(&[d], r(60, 1, 20, 3));
+        let rules = dividers(&[d]);
         assert_eq!(rules.len(), 1);
         let rule = rules[0];
         assert!(rule.vertical);
@@ -480,7 +565,7 @@ mod tests {
             axis: Axis::Stacked,
             rect: r(0, 13, 6, 1),
         };
-        let rules = dividers(&[d], r(0, 14, 6, 5));
+        let rules = dividers(&[d]);
         assert_eq!(rules.len(), 1);
         let rule = rules[0];
         assert!(!rule.vertical);
@@ -488,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn only_dividers_touching_the_focused_pane_are_accented() {
+    fn every_divider_is_drawn_the_same_whichever_pane_has_the_focus() {
         let vertical = Divider {
             axis: Axis::SideBySide,
             rect: r(40, 1, 1, 24),
@@ -497,28 +582,8 @@ mod tests {
             axis: Axis::Stacked,
             rect: r(41, 13, 40, 1),
         };
-        // Focus on the left pane: it touches the vertical line only.
-        let left = r(0, 1, 40, 24);
-        assert_eq!(dividers(&[vertical], left)[0].color, ACCENT);
-        assert_eq!(dividers(&[horizontal], left)[0].color, DIM);
-        // Focus on the top-right pane: it touches both.
-        let top_right = r(41, 1, 40, 12);
-        assert_eq!(dividers(&[vertical], top_right)[0].color, ACCENT);
-        assert_eq!(dividers(&[horizontal], top_right)[0].color, ACCENT);
-        // Focus on the bottom-right pane touches the horizontal line (from below).
-        let bottom_right = r(41, 14, 40, 11);
-        assert_eq!(dividers(&[horizontal], bottom_right)[0].color, ACCENT);
-    }
-
-    #[test]
-    fn a_pane_far_from_a_divider_does_not_light_it_up() {
-        // Same column as the divider's neighbour, but beside the divider's rows.
-        let vertical = Divider {
-            axis: Axis::SideBySide,
-            rect: r(40, 1, 1, 10),
-        };
-        let below = r(0, 12, 40, 10);
-        assert_eq!(dividers(&[vertical], below)[0].color, DIM);
+        let rules = dividers(&[vertical, horizontal]);
+        assert!(rules.iter().all(|rule| rule.color == DIM));
     }
 
     #[test]

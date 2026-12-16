@@ -849,6 +849,29 @@ impl App {
             .collect()
     }
 
+    /// The header of every pane of the active tab: what runs in it, and the
+    /// close button.
+    fn pane_headers(&self, area: Rect) -> Vec<renderer::Run> {
+        use crate::terminal::TabLabel;
+        let focused = self.tabs.focused();
+        let lifted = self.dragged_pane();
+        self.tabs
+            .active_layout()
+            .rects(area)
+            .into_iter()
+            .map(|(pane, rect)| {
+                let label = match self.sessions.get(&pane).map(|t| t.tab_label()) {
+                    Some(TabLabel::Program(name)) => name,
+                    Some(TabLabel::Folder(path)) => {
+                        myterm_core::tabtitle::short_path(&path, chrome::MAX_LABEL * 2)
+                    }
+                    None => String::new(),
+                };
+                chrome::pane_header(rect, &label, Some(pane) == focused, Some(pane) == lifted)
+            })
+            .collect()
+    }
+
     /// `path` as the active tab shows it. When the tab gets the focus, a long
     /// folder scrolls by once, after a pause; then, and for any folder it
     /// changes to later, the tab keeps the last part of it.
@@ -1116,6 +1139,8 @@ impl App {
         self.scrolling.set(false);
         let labels = self.tab_labels();
         let dragged_tab = self.dragged_tab();
+        let headers = self.pane_headers(area);
+        let preview = self.drop_preview();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
@@ -1187,12 +1212,9 @@ impl App {
                 &labels,
                 self.tabs.active_index(),
             ));
-            let focused_rect = focused
-                .and_then(|pane| rects.iter().find(|(id, _)| *id == pane))
-                .map(|(_, rect)| *rect);
-            if let Some(rect) = focused_rect {
-                rules.extend(chrome::dividers(&layout.dividers(area), rect));
-            }
+            runs.extend(headers);
+            runs.extend(preview.map(chrome::drop_zone));
+            rules.extend(chrome::dividers(&layout.dividers(area)));
             renderer.render(&views, &runs, &rules)
         };
         // The surface was recreated and nothing was painted: draw again.

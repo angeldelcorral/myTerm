@@ -85,6 +85,7 @@ fn keys_of(keymap: &Keymap, commands: &[Command]) -> String {
 const MOUSE: &[&str] = &[
     "Drag selects; double click a word, triple click a line",
     "Wheel scrolls the history; click a tab or pane; drag a divider",
+    "Pane header: click x to close, drag it to move the pane",
     "Hold Shift to select while a program uses the mouse",
 ];
 

@@ -701,18 +701,20 @@ impl Renderer {
         for view in panes {
             let grid = view.grid;
             // The cells the pane owns, then the text inside its margin.
-            let (inset_x, inset_y) = if view.inset {
+            let (inset_x, inset_top, inset_bottom) = if view.inset {
                 (
                     f32::from(crate::pointer::INSET_COLS) * cell_width,
+                    (f32::from(crate::pointer::HEADER_ROWS) + crate::pointer::INSET_ROWS)
+                        * line_height,
                     crate::pointer::INSET_ROWS * line_height,
                 )
             } else {
-                (0.0, 0.0)
+                (0.0, 0.0, 0.0)
             };
             let frame_left = pad + view.col as f32 * cell_width;
             let frame_top = view.row as f32 * line_height;
             let pane_left = frame_left + inset_x;
-            let pane_top = frame_top + inset_y;
+            let pane_top = frame_top + inset_top;
             let pane_width = grid.cols() as f32 * cell_width;
             let pane_height = grid.rows() as f32 * line_height;
             let dim = view.focus == Focus::Inactive;
@@ -734,23 +736,13 @@ impl Renderer {
                     if window_w as f32 - right < cell_width + pad {
                         right = window_w as f32;
                     }
-                    let mut bottom = pane_top + pane_height + inset_y;
+                    let mut bottom = pane_top + pane_height + inset_bottom;
                     if window_h as f32 - bottom < line_height {
                         bottom = window_h as f32;
                     }
                     let (width, height) = (right - left, bottom - top);
 
                     grounds.push((left, top, width, height, ground));
-                    // As thick as the lines between panes.
-                    let t = rule_thickness(cell_width);
-                    for (l, tp, bw, bh) in [
-                        (left, top, width, t),
-                        (left, bottom - t, width, t),
-                        (left, top, t, height),
-                        (right - t, top, t, height),
-                    ] {
-                        boxes.push((l, tp, bw, bh, FOCUS_BORDER));
-                    }
                 }
             }
             let pane_default = self.theme.pane_color(CellAttrs::default(), dim);

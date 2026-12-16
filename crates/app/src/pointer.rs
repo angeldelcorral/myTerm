@@ -49,6 +49,10 @@ pub enum Hit {
     TabClose(usize),
     /// A divider between panes, with its place and the axis it splits.
     Divider(Rect, Axis),
+    /// The header strip along the top of a pane: where it is picked up.
+    PaneHeader(PaneId, Rect),
+    /// The close button at the right end of a pane's header.
+    PaneClose(PaneId),
     Pane(PaneId, Rect),
     Nothing,
 }
@@ -79,14 +83,23 @@ pub fn hit(
     if let Some(d) = dividers.iter().find(|d| inside(d.rect, col, row)) {
         return Hit::Divider(d.rect, d.axis);
     }
-    panes
-        .iter()
-        .find(|(_, rect)| inside(*rect, col, row))
-        .map_or(Hit::Nothing, |(pane, rect)| Hit::Pane(*pane, *rect))
+    let Some((pane, rect)) = panes.iter().find(|(_, rect)| inside(*rect, col, row)) else {
+        return Hit::Nothing;
+    };
+    if row < rect.row + HEADER_ROWS {
+        return if chrome::header_close_at(*rect, col) {
+            Hit::PaneClose(*pane)
+        } else {
+            Hit::PaneHeader(*pane, *rect)
+        };
+    }
+    Hit::Pane(*pane, *rect)
 }
 
 /// Columns of margin inside a pane, on each side of its text.
 pub const INSET_COLS: u16 = 1;
+/// Rows of the header along the top of every pane.
+pub const HEADER_ROWS: u16 = 2;
 /// Rows of margin above and below a pane's text, in cell heights.
 pub const INSET_ROWS: f32 = 0.5;
 
@@ -94,7 +107,10 @@ pub const INSET_ROWS: f32 = 0.5;
 /// after the margin.
 pub fn inner_size(rect: Rect) -> (u16, u16) {
     let cols = rect.cols.saturating_sub(2 * INSET_COLS).max(1);
-    let rows = rect.rows.saturating_sub((2.0 * INSET_ROWS) as u16).max(1);
+    let rows = rect
+        .rows
+        .saturating_sub(HEADER_ROWS + (2.0 * INSET_ROWS) as u16)
+        .max(1);
     (cols, rows)
 }
 
@@ -102,7 +118,7 @@ pub fn inner_size(rect: Rect) -> (u16, u16) {
 pub fn text_origin(rect: Rect, cell: (f32, f32)) -> (f64, f64) {
     (
         (f64::from(rect.col) + f64::from(INSET_COLS)) * f64::from(cell.0),
-        (f64::from(rect.row) + f64::from(INSET_ROWS)) * f64::from(cell.1),
+        (f64::from(rect.row) + f64::from(HEADER_ROWS) + f64::from(INSET_ROWS)) * f64::from(cell.1),
     )
 }
 
@@ -135,7 +151,7 @@ pub fn edge_lines(y: f64, rect: Rect, cell_height: f32) -> i32 {
         return 0;
     }
     let height = f64::from(cell_height);
-    let top = (f64::from(rect.row) + f64::from(INSET_ROWS)) * height;
+    let top = (f64::from(rect.row) + f64::from(HEADER_ROWS) + f64::from(INSET_ROWS)) * height;
     let bottom = top + f64::from(inner_size(rect).1) * height;
     if y < top {
         (((top - y) / height).ceil() as i32).clamp(1, MAX_EDGE_LINES)
@@ -229,14 +245,14 @@ mod tests {
 
     #[test]
     fn a_drag_past_the_pane_edge_scrolls_faster_the_further_out() {
-        // Rows 2..12 of the window, less half a row of margin on each side:
-        // the text spans pixels 50..230.
+        // Rows 2..12 of the window, less the two header rows and half a row of
+        // margin on each side: the text spans pixels 90..230.
         let pane = rect(0, 2, 10, 10);
         assert_eq!(edge_lines(100.0, pane, 20.0), 0, "inside");
-        assert_eq!(edge_lines(50.0, pane, 20.0), 0, "the first row");
+        assert_eq!(edge_lines(90.0, pane, 20.0), 0, "the first row");
         assert_eq!(edge_lines(229.0, pane, 20.0), 0, "the last row");
-        assert_eq!(edge_lines(49.0, pane, 20.0), 1, "just above: older output");
-        assert_eq!(edge_lines(10.0, pane, 20.0), 2);
+        assert_eq!(edge_lines(89.0, pane, 20.0), 1, "just above: older output");
+        assert_eq!(edge_lines(50.0, pane, 20.0), 2);
         assert_eq!(
             edge_lines(230.0, pane, 20.0),
             -1,
@@ -308,28 +324,44 @@ mod tests {
             Hit::Divider(rect(40, 2, 1, 22), Axis::SideBySide)
         );
         assert_eq!(at(10, 5), Hit::Pane(1, rect(0, 2, 40, 22)));
-        assert_eq!(at(41, 2), Hit::Pane(2, rect(41, 2, 39, 22)));
-        // Without a tab bar, row 0 belongs to the panes.
+        assert_eq!(at(41, 4), Hit::Pane(2, rect(41, 2, 39, 22)));
+        // The first rows of a pane are its header; the last three columns of it
+        // are the close button.
+        assert_eq!(at(10, 2), Hit::PaneHeader(1, rect(0, 2, 40, 22)));
+        assert_eq!(at(41, 2), Hit::PaneHeader(2, rect(41, 2, 39, 22)));
+        assert_eq!(at(37, 2), Hit::PaneClose(1));
+        assert_eq!(at(39, 2), Hit::PaneClose(1));
+        assert_eq!(at(36, 2), Hit::PaneHeader(1, rect(0, 2, 40, 22)));
+        assert_eq!(at(79, 2), Hit::PaneClose(2));
+        assert_eq!(
+            at(10, 3),
+            Hit::PaneHeader(1, rect(0, 2, 40, 22)),
+            "the header is two rows"
+        );
+        assert_eq!(at(37, 3), Hit::PaneClose(1));
+        assert_eq!(at(10, 4), Hit::Pane(1, rect(0, 2, 40, 22)));
+        // Without a tab bar, row 0 is the header of the panes.
         let panes = [(1, rect(0, 0, 80, 24))];
         assert_eq!(
             hit((5, 0), None, &panes, &[]),
-            Hit::Pane(1, rect(0, 0, 80, 24))
+            Hit::PaneHeader(1, rect(0, 0, 80, 24))
         );
     }
 
     #[test]
     fn local_cells_are_clamped_into_the_pane() {
-        // Text starts one column (10 px) and half a row (10 px) inside.
+        // Text starts one column (10 px) inside, below the two header rows and half a
+        // row (10 px) of margin.
         let r = rect(41, 1, 39, 23);
         let at = |x, y| local(r, (x, y), CELL);
-        assert_eq!(at(420.0 + 45.0, 20.0 + 10.0 + 3.0 * 20.0 + 5.0), (4, 3));
+        assert_eq!(at(420.0 + 45.0, 60.0 + 10.0 + 3.0 * 20.0 + 5.0), (4, 3));
         assert_eq!(at(0.0, 0.0), (0, 0));
-        assert_eq!(at(9000.0, 9000.0), (36, 21));
+        assert_eq!(at(9000.0, 9000.0), (36, 19));
     }
 
     #[test]
     fn a_pane_keeps_a_margin_inside_its_cells() {
-        assert_eq!(inner_size(rect(0, 2, 80, 22)), (78, 21));
+        assert_eq!(inner_size(rect(0, 2, 80, 22)), (78, 19));
         assert_eq!(inner_size(rect(0, 0, 2, 1)), (1, 1), "never empty");
     }
 

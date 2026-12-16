@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use myterm_core::layout::{Axis, PaneId, Rect};
+use myterm_core::layout::{zone_at, zone_rect, Axis, PaneId, Rect, Zone};
 use myterm_core::mouse::{encode, Button, MouseEvent, MouseKind};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
@@ -40,6 +40,12 @@ pub enum Grab {
     /// Dragging a tab to another place in the bar: where it is now, and where
     /// it was picked up.
     Tab { index: usize, origin: usize },
+    /// Carrying a pane by its header: where it would land if dropped now, as
+    /// the pane under the pointer, its place and the zone of it.
+    Pane {
+        pane: PaneId,
+        drop: Option<(PaneId, Rect, Zone)>,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +72,7 @@ pub fn after_release(grab: Grab, button: Button) -> Grab {
         | Grab::Divider { .. }
         | Grab::ScrollBar { .. }
         | Grab::Tab { .. }
+        | Grab::Pane { .. }
             if button != Button::Left =>
         {
             grab
@@ -97,6 +104,25 @@ impl App {
     pub fn dragged_tab(&self) -> Option<usize> {
         match self.pointer.grab {
             Grab::Tab { index, origin } if index != origin => Some(index),
+            _ => None,
+        }
+    }
+
+    /// The pane being carried by its header.
+    pub fn dragged_pane(&self) -> Option<PaneId> {
+        match self.pointer.grab {
+            Grab::Pane { pane, .. } => Some(pane),
+            _ => None,
+        }
+    }
+
+    /// The cells a carried pane would fill if dropped now.
+    pub fn drop_preview(&self) -> Option<Rect> {
+        match self.pointer.grab {
+            Grab::Pane {
+                drop: Some((_, rect, zone)),
+                ..
+            } => Some(zone_rect(rect, zone)),
             _ => None,
         }
     }
@@ -219,6 +245,19 @@ impl App {
                     self.request_redraw();
                 }
             }
+            Grab::Pane { pane, drop } => {
+                let over = match self.hit_at(cell) {
+                    Hit::Pane(id, rect) | Hit::PaneHeader(id, rect) => Some((id, rect)),
+                    _ => None,
+                };
+                let now = over
+                    .filter(|(id, _)| *id != pane)
+                    .map(|(id, rect)| (id, rect, zone_at(rect, cell.0, cell.1)));
+                if now != drop {
+                    self.pointer.grab = Grab::Pane { pane, drop: now };
+                    self.request_redraw();
+                }
+            }
             Grab::None => {
                 let Some(cell) = outside else { return };
                 if let Hit::Pane(pane, rect) = self.hit_at(cell) {
@@ -294,6 +333,20 @@ impl App {
             Hit::Divider(rect, axis) => {
                 if button == Button::Left {
                     self.pointer.grab = Grab::Divider { rect, axis };
+                }
+            }
+            Hit::PaneClose(pane) => {
+                if button == Button::Left {
+                    self.close_pane(event_loop, pane, true);
+                }
+            }
+            Hit::PaneHeader(pane, _) => {
+                if button == Button::Left {
+                    if self.tabs.focused() != Some(pane) {
+                        self.tabs.focus_pane(pane);
+                    }
+                    self.pointer.grab = Grab::Pane { pane, drop: None };
+                    self.request_redraw();
                 }
             }
             Hit::Pane(pane, rect) => {
@@ -467,6 +520,16 @@ impl App {
                 }
                 self.request_redraw();
             }
+            Grab::Pane {
+                pane,
+                drop: Some((onto, _, zone)),
+            } if button == Button::Left => {
+                if let Some(area) = self.pane_area() {
+                    self.tabs.move_pane(pane, onto, zone, area);
+                }
+                self.relayout();
+            }
+            Grab::Pane { .. } if button == Button::Left => self.request_redraw(),
             _ => {}
         }
     }
@@ -542,7 +605,11 @@ mod tests {
             rect: rect(),
             button: Button::Left,
         };
-        for grab in [divider, selecting, reporting] {
+        let carrying = Grab::Pane {
+            pane: 1,
+            drop: None,
+        };
+        for grab in [divider, selecting, reporting, carrying] {
             assert!(matches!(after_release(grab, Button::Left), Grab::None));
         }
     }
@@ -565,6 +632,14 @@ mod tests {
         assert!(matches!(
             after_release(divider, Button::Middle),
             Grab::Divider { .. }
+        ));
+        let carrying = Grab::Pane {
+            pane: 1,
+            drop: None,
+        };
+        assert!(matches!(
+            after_release(carrying, Button::Right),
+            Grab::Pane { .. }
         ));
         assert!(matches!(
             after_release(Grab::None, Button::Left),

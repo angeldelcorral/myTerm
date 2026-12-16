@@ -48,6 +48,7 @@ pub struct Divider {
     pub rect: Rect,
 }
 
+#[derive(Clone)]
 enum Node {
     Leaf(PaneId),
     Split {
@@ -163,17 +164,25 @@ fn shares(node: &Node, axis: Axis) -> u32 {
     }
 }
 
-/// Replace the leaf `target` with a split holding it and `new`, then give the
+/// Replace the leaf `target` with a split holding it and `new` (before it when
+/// `before`, else after), then give the
 /// panes of the row of same-axis splits around it equal space. `None` when
 /// `target` is not in this subtree; `Some(true)` while every split from the
 /// new one up to `node` is on `axis`, which are the ones to even out.
-fn split_leaf(node: &mut Node, target: PaneId, axis: Axis, new: PaneId) -> Option<bool> {
+fn split_leaf(
+    node: &mut Node,
+    target: PaneId,
+    axis: Axis,
+    new: PaneId,
+    before: bool,
+) -> Option<bool> {
     if matches!(node, Node::Leaf(p) if *p == target) {
+        let (a, b) = if before { (new, target) } else { (target, new) };
         *node = Node::Split {
             axis,
             ratio: 0.5,
-            a: Box::new(Node::Leaf(target)),
-            b: Box::new(Node::Leaf(new)),
+            a: Box::new(Node::Leaf(a)),
+            b: Box::new(Node::Leaf(b)),
         };
         return Some(true);
     }
@@ -186,7 +195,8 @@ fn split_leaf(node: &mut Node, target: PaneId, axis: Axis, new: PaneId) -> Optio
     else {
         return None;
     };
-    let in_row = split_leaf(a, target, axis, new).or_else(|| split_leaf(b, target, axis, new))?;
+    let in_row = split_leaf(a, target, axis, new, before)
+        .or_else(|| split_leaf(b, target, axis, new, before))?;
     if in_row && *own == axis {
         let (first, second) = (shares(a, axis), shares(b, axis));
         *ratio = first as f32 / (first + second) as f32;
@@ -317,6 +327,75 @@ fn drag(node: &mut Node, area: Rect, divider: Rect, to: u16) -> Option<Rect> {
     drag(a, first, divider, to).or_else(|| drag(b, second, divider, to))
 }
 
+/// Where a pane dropped on another one goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    /// Beside the pane, on this side of it, taking half of its space.
+    Edge(Direction),
+    /// In its place: the two panes trade places.
+    Center,
+}
+
+/// The zone of `rect` that the cell `(col, row)` falls in: the middle half
+/// swaps, anything else belongs to the nearest side.
+pub fn zone_at(rect: Rect, col: u16, row: u16) -> Zone {
+    let x = (f32::from(col.saturating_sub(rect.col)) + 0.5) / f32::from(rect.cols.max(1));
+    let y = (f32::from(row.saturating_sub(rect.row)) + 0.5) / f32::from(rect.rows.max(1));
+    if (0.25..=0.75).contains(&x) && (0.25..=0.75).contains(&y) {
+        return Zone::Center;
+    }
+    let sides = [
+        (x, Direction::Left),
+        (1.0 - x, Direction::Right),
+        (y, Direction::Up),
+        (1.0 - y, Direction::Down),
+    ];
+    let nearest = sides
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(Direction::Left, |(_, side)| side);
+    Zone::Edge(nearest)
+}
+
+/// The part of `rect` that a drop in `zone` would fill.
+pub fn zone_rect(rect: Rect, zone: Zone) -> Rect {
+    let (half_cols, half_rows) = (rect.cols / 2, rect.rows / 2);
+    match zone {
+        Zone::Center => rect,
+        Zone::Edge(Direction::Left) => Rect {
+            cols: half_cols,
+            ..rect
+        },
+        Zone::Edge(Direction::Right) => Rect {
+            col: rect.col + rect.cols - half_cols,
+            cols: half_cols,
+            ..rect
+        },
+        Zone::Edge(Direction::Up) => Rect {
+            rows: half_rows,
+            ..rect
+        },
+        Zone::Edge(Direction::Down) => Rect {
+            row: rect.row + rect.rows - half_rows,
+            rows: half_rows,
+            ..rect
+        },
+    }
+}
+
+/// Trade the places of the leaves `x` and `y`.
+fn swap_leaves(node: &mut Node, x: PaneId, y: PaneId) {
+    match node {
+        Node::Leaf(p) if *p == x => *p = y,
+        Node::Leaf(p) if *p == y => *p = x,
+        Node::Leaf(_) => {}
+        Node::Split { a, b, .. } => {
+            swap_leaves(a, x, y);
+            swap_leaves(b, x, y);
+        }
+    }
+}
+
 impl Layout {
     /// A layout with a single pane, which has the focus.
     pub fn new(pane: PaneId) -> Self {
@@ -366,7 +445,7 @@ impl Layout {
             Axis::SideBySide => current.cols > 2 * MIN_COLS,
             Axis::Stacked => current.rows > 2 * MIN_ROWS,
         };
-        if !fits || split_leaf(&mut self.root, self.focused, axis, new_pane).is_none() {
+        if !fits || split_leaf(&mut self.root, self.focused, axis, new_pane, false).is_none() {
             return false;
         }
         self.focused = new_pane;
@@ -379,6 +458,48 @@ impl Layout {
     /// smaller than the minimum in `area`.
     pub fn toggle_split(&mut self, area: Rect) -> bool {
         flip_parent(&mut self.root, area, self.focused) == Some(true)
+    }
+
+    /// Move `pane` next to `onto`, on the side `zone` names, or make the two
+    /// trade places for [`Zone::Center`]. The moved pane takes the focus.
+    /// Returns false, changing nothing, when either pane is missing, they are
+    /// the same, or the space beside `onto` is too small to share.
+    pub fn move_pane(&mut self, pane: PaneId, onto: PaneId, zone: Zone, area: Rect) -> bool {
+        if pane == onto || !contains(&self.root, pane) || !contains(&self.root, onto) {
+            return false;
+        }
+        let Zone::Edge(side) = zone else {
+            swap_leaves(&mut self.root, pane, onto);
+            self.focused = pane;
+            return true;
+        };
+        let backup = self.root.clone();
+        let placeholder = Node::Leaf(pane);
+        let Some(rest) = remove(std::mem::replace(&mut self.root, placeholder), pane) else {
+            self.root = backup;
+            return false;
+        };
+        self.root = rest;
+        let (axis, before) = match side {
+            Direction::Left => (Axis::SideBySide, true),
+            Direction::Right => (Axis::SideBySide, false),
+            Direction::Up => (Axis::Stacked, true),
+            Direction::Down => (Axis::Stacked, false),
+        };
+        let fits = self
+            .rects(area)
+            .into_iter()
+            .find(|(p, _)| *p == onto)
+            .is_some_and(|(_, r)| match axis {
+                Axis::SideBySide => r.cols > 2 * MIN_COLS,
+                Axis::Stacked => r.rows > 2 * MIN_ROWS,
+            });
+        if !fits || split_leaf(&mut self.root, onto, axis, pane, before).is_none() {
+            self.root = backup;
+            return false;
+        }
+        self.focused = pane;
+        true
     }
 
     /// Remove `pane`; its sibling takes the space. Returns false, changing
@@ -690,6 +811,74 @@ mod tests {
         let before = rect_of(&l, a, 1);
         assert!(l.split(Axis::Stacked, 3, a));
         assert_eq!(rect_of(&l, a, 1), before);
+    }
+
+    #[test]
+    fn a_drop_on_the_middle_swaps_and_on_a_side_goes_beside() {
+        let r = r(0, 0, 40, 20);
+        assert_eq!(zone_at(r, 20, 10), Zone::Center);
+        assert_eq!(zone_at(r, 1, 10), Zone::Edge(Direction::Left));
+        assert_eq!(zone_at(r, 38, 10), Zone::Edge(Direction::Right));
+        assert_eq!(zone_at(r, 20, 0), Zone::Edge(Direction::Up));
+        assert_eq!(zone_at(r, 20, 19), Zone::Edge(Direction::Down));
+        assert_eq!(
+            zone_rect(r, Zone::Edge(Direction::Left)),
+            self::r(0, 0, 20, 20)
+        );
+        assert_eq!(
+            zone_rect(r, Zone::Edge(Direction::Down)),
+            self::r(0, 10, 40, 10)
+        );
+        assert_eq!(zone_rect(r, Zone::Center), r);
+    }
+
+    #[test]
+    fn moving_a_pane_beside_another_puts_it_on_that_side_and_focuses_it() {
+        let a = area(81, 25);
+        let mut l = three_panes(a); // 1 | (2 over 3)
+        assert!(l.move_pane(3, 1, Zone::Edge(Direction::Left), a));
+        assert_eq!(l.focused(), 3);
+        assert_eq!(l.panes(), vec![3, 1, 2]);
+        assert!(rect_of(&l, a, 3).col < rect_of(&l, a, 1).col);
+        assert_eq!(
+            rect_of(&l, a, 2).rows,
+            25,
+            "the pane left alone fills its column"
+        );
+        assert!(l.move_pane(3, 2, Zone::Edge(Direction::Up), a));
+        assert_eq!(rect_of(&l, a, 3).col, rect_of(&l, a, 2).col);
+        assert!(rect_of(&l, a, 3).row < rect_of(&l, a, 2).row);
+    }
+
+    #[test]
+    fn moving_onto_the_middle_trades_places() {
+        let a = area(81, 25);
+        let mut l = three_panes(a);
+        let (one, two) = (rect_of(&l, a, 1), rect_of(&l, a, 2));
+        assert!(l.move_pane(1, 2, Zone::Center, a));
+        assert_eq!(rect_of(&l, a, 1), two);
+        assert_eq!(rect_of(&l, a, 2), one);
+    }
+
+    #[test]
+    fn a_move_that_cannot_happen_changes_nothing() {
+        let a = area(81, 25);
+        let mut l = three_panes(a);
+        let before = l.rects(a);
+        assert!(!l.move_pane(1, 1, Zone::Center, a), "onto itself");
+        assert!(
+            !l.move_pane(1, 9, Zone::Center, a),
+            "a pane that is not there"
+        );
+        assert!(!l.move_pane(9, 1, Zone::Edge(Direction::Left), a));
+        let tight = area(2 * MIN_COLS, 25);
+        let mut l = Layout::new(1);
+        assert!(l.split(Axis::Stacked, 2, tight));
+        assert!(l.split(Axis::Stacked, 3, tight));
+        let before_tight = l.rects(tight);
+        assert!(!l.move_pane(1, 2, Zone::Edge(Direction::Right), tight));
+        assert_eq!(l.rects(tight), before_tight);
+        assert_eq!(before, three_panes(a).rects(a));
     }
 
     #[test]

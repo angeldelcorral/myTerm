@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-15
+
+### Added
+
+- Shift+Enter now sends Escape followed by Return (like Alt+Enter), so programs
+  that accept multi-line input can insert a line break instead of submitting.
+
 ## [1.2.3] - 2026-12-15
 
 ### Changed

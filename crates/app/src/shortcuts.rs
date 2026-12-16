@@ -20,6 +20,8 @@ pub enum Action {
     /// Go to a tab, counting from 0.
     SelectTab(usize),
     Split(Axis),
+    /// Turn the split holding the focused pane from side by side to stacked, or back.
+    ToggleSplit,
     FocusPane(Direction),
     ResizePane(Direction),
     /// Copy the selected text to the clipboard.
@@ -78,6 +80,7 @@ fn action_of(command: Command) -> Option<Action> {
         Command::PreviousTab => Action::PreviousTab,
         Command::SplitSideBySide => Action::Split(Axis::SideBySide),
         Command::SplitStacked => Action::Split(Axis::Stacked),
+        Command::ToggleSplit => Action::ToggleSplit,
         Command::Focus(dir) => Action::FocusPane(dir),
         Command::Resize(dir) => Action::ResizePane(dir),
         Command::Copy => Action::Copy,

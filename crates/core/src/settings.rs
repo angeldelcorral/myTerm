@@ -1351,7 +1351,7 @@ mod tests {
         );
         assert!(labels(Page::About).is_empty());
         let total: usize = Page::ALL.iter().map(|p| screen.rows_on(*p).len()).sum();
-        assert_eq!(total, 48);
+        assert_eq!(total, 49);
     }
 
     #[test]

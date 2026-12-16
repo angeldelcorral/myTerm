@@ -21,6 +21,10 @@ const TABS_AND_PANES: &[(&str, &[Command])] = &[
     ("Split side by side", &[Command::SplitSideBySide]),
     ("Split stacked", &[Command::SplitStacked]),
     (
+        "Turn the split (side by side / stacked)",
+        &[Command::ToggleSplit],
+    ),
+    (
         "Move focus between panes",
         &[
             Command::Focus(Direction::Left),

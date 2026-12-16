@@ -201,6 +201,32 @@ fn sibling_of(node: &Node, pane: PaneId) -> Option<PaneId> {
     sibling_of(a, pane).or_else(|| sibling_of(b, pane))
 }
 
+/// Flip the split that directly holds `target` from side by side to stacked,
+/// or back. `Some(true)` once flipped, `Some(false)` when the flipped halves
+/// would be below the minimum, `None` when `target` is not in this subtree.
+fn flip_parent(node: &mut Node, area: Rect, target: PaneId) -> Option<bool> {
+    let Node::Split { axis, ratio, a, b } = node else {
+        return None;
+    };
+    let holds = |n: &Node| matches!(n, Node::Leaf(p) if *p == target);
+    if holds(a) || holds(b) {
+        let flipped = match axis {
+            Axis::SideBySide => Axis::Stacked,
+            Axis::Stacked => Axis::SideBySide,
+        };
+        let fits = match flipped {
+            Axis::SideBySide => area.cols > 2 * MIN_COLS,
+            Axis::Stacked => area.rows > 2 * MIN_ROWS,
+        };
+        if fits {
+            *axis = flipped;
+        }
+        return Some(fits);
+    }
+    let (first, second, _) = child_rects(*axis, area, *ratio);
+    flip_parent(a, first, target).or_else(|| flip_parent(b, second, target))
+}
+
 /// Move the nearest split on `axis` above `target`. `Some(true)` once a split
 /// handled it, `Some(false)` while the target is below but none matched yet,
 /// `None` when the target is not in this subtree.
@@ -320,6 +346,14 @@ impl Layout {
         }
         self.focused = new_pane;
         true
+    }
+
+    /// Turn the split that holds the focused pane from side by side into
+    /// stacked, or back; both halves keep their contents and order. Returns
+    /// false, changing nothing, when the pane is alone or the halves would be
+    /// smaller than the minimum in `area`.
+    pub fn toggle_split(&mut self, area: Rect) -> bool {
+        flip_parent(&mut self.root, area, self.focused) == Some(true)
     }
 
     /// Remove `pane`; its sibling takes the space. Returns false, changing
@@ -562,6 +596,44 @@ mod tests {
             !l.split(Axis::Stacked, 2, area(80, 24)),
             "an existing id is refused"
         );
+    }
+
+    #[test]
+    fn toggling_turns_the_split_of_the_focused_pane_and_keeps_the_order() {
+        let a = area(81, 25);
+        let mut l = Layout::new(1);
+        assert!(!l.toggle_split(a), "a lone pane has no split");
+        assert!(l.split(Axis::SideBySide, 2, a));
+        assert!(l.toggle_split(a));
+        assert_eq!(l.panes(), vec![1, 2]);
+        assert_eq!(l.dividers(a)[0].axis, Axis::Stacked);
+        assert_eq!(
+            rect_of(&l, a, 1).col,
+            rect_of(&l, a, 2).col,
+            "now one above the other"
+        );
+        assert!(rect_of(&l, a, 1).row < rect_of(&l, a, 2).row);
+        assert!(l.toggle_split(a));
+        assert_eq!(l.dividers(a)[0].axis, Axis::SideBySide);
+    }
+
+    #[test]
+    fn toggling_only_turns_the_split_that_holds_the_focused_pane() {
+        let a = area(81, 25);
+        let mut l = three_panes(a);
+        // Pane 3 shares a stacked split with pane 2; pane 1 sits beside them.
+        assert!(l.toggle_split(a));
+        let axes: Vec<Axis> = l.dividers(a).iter().map(|d| d.axis).collect();
+        assert_eq!(axes, vec![Axis::SideBySide, Axis::SideBySide]);
+    }
+
+    #[test]
+    fn a_toggle_that_would_make_a_pane_too_small_is_refused() {
+        let mut l = Layout::new(1);
+        let wide = area(80, 2 * MIN_ROWS);
+        assert!(l.split(Axis::SideBySide, 2, wide));
+        assert!(!l.toggle_split(wide));
+        assert_eq!(l.dividers(wide)[0].axis, Axis::SideBySide);
     }
 
     #[test]

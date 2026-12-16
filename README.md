@@ -300,6 +300,7 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   | Go to tab 1-9 | `Alt+1` ... `Alt+9` | `Cmd+1` ... `Cmd+9` |
   | Split side by side | `Ctrl+Shift+D` | `Cmd+D` |
   | Split stacked | `Ctrl+Shift+E` | `Cmd+Shift+D` |
+  | Turn the split holding the focused pane (side by side / stacked) | `Ctrl+Shift+R` | `Cmd+Shift+R` |
   | Move focus between panes | `Ctrl+Shift+Arrows` | `Cmd+Alt+Arrows` |
   | Resize the focused pane | `Ctrl+Shift+Alt+Arrows` | `Cmd+Ctrl+Arrows` |
   | Copy the selection | `Ctrl+Shift+C` | `Cmd+C` |

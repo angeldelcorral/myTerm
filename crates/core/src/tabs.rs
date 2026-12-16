@@ -148,6 +148,14 @@ impl Tabs {
         }
     }
 
+    /// Flip the split holding the focused pane of the active tab. Returns
+    /// false when nothing changed.
+    pub fn toggle_split(&mut self, area: Rect) -> bool {
+        self.tabs
+            .get_mut(self.active)
+            .is_some_and(|tab| tab.layout.toggle_split(area))
+    }
+
     /// The pane that has the keyboard in the active tab.
     pub fn focused(&self) -> Option<PaneId> {
         self.tabs.get(self.active).map(|tab| tab.layout.focused())

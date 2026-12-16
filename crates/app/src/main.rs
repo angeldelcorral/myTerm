@@ -975,6 +975,13 @@ impl App {
                 self.tabs.select(index);
             }
             Action::Split(axis) => self.split(axis),
+            Action::ToggleSplit => {
+                if let Some(area) = self.pane_area() {
+                    if self.tabs.toggle_split(area) {
+                        self.relayout();
+                    }
+                }
+            }
             Action::Copy => self.copy_selection(),
             Action::Paste => self.paste(),
             Action::Broadcast => {

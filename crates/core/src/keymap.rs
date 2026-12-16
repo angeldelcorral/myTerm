@@ -22,6 +22,8 @@ pub enum Command {
     PreviousTab,
     SplitSideBySide,
     SplitStacked,
+    /// Turn the split holding the focused pane from side by side to stacked, or back.
+    ToggleSplit,
     Focus(Direction),
     Resize(Direction),
     Copy,
@@ -39,13 +41,14 @@ use Direction::{Down, Left, Right, Up};
 
 impl Command {
     /// Every command, in the order they are listed.
-    pub const ALL: [Command; 22] = [
+    pub const ALL: [Command; 23] = [
         Command::NewTab,
         Command::ClosePane,
         Command::NextTab,
         Command::PreviousTab,
         Command::SplitSideBySide,
         Command::SplitStacked,
+        Command::ToggleSplit,
         Command::Focus(Left),
         Command::Focus(Right),
         Command::Focus(Up),
@@ -73,6 +76,7 @@ impl Command {
             Command::PreviousTab => "previous-tab",
             Command::SplitSideBySide => "split-side-by-side",
             Command::SplitStacked => "split-stacked",
+            Command::ToggleSplit => "toggle-split",
             Command::Focus(Left) => "focus-left",
             Command::Focus(Right) => "focus-right",
             Command::Focus(Up) => "focus-up",
@@ -101,6 +105,7 @@ impl Command {
             Command::PreviousTab => "Previous tab",
             Command::SplitSideBySide => "Split side by side",
             Command::SplitStacked => "Split stacked",
+            Command::ToggleSplit => "Turn the split of the focused pane (side by side / stacked)",
             Command::Focus(Left) => "Focus the pane on the left",
             Command::Focus(Right) => "Focus the pane on the right",
             Command::Focus(Up) => "Focus the pane above",
@@ -407,6 +412,7 @@ fn default_texts(command: Command, mac: bool) -> &'static [&'static str] {
         ),
         Command::SplitSideBySide => pick!(&["Ctrl+Shift+D"], &["Cmd+D"]),
         Command::SplitStacked => pick!(&["Ctrl+Shift+E"], &["Cmd+Shift+D"]),
+        Command::ToggleSplit => pick!(&["Ctrl+Shift+R"], &["Cmd+Shift+R"]),
         Command::Focus(Left) => pick!(&["Ctrl+Shift+Left"], &["Cmd+Alt+Left"]),
         Command::Focus(Right) => pick!(&["Ctrl+Shift+Right"], &["Cmd+Alt+Right"]),
         Command::Focus(Up) => pick!(&["Ctrl+Shift+Up"], &["Cmd+Alt+Up"]),

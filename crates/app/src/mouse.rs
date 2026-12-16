@@ -106,6 +106,12 @@ impl App {
         Some((renderer.cell_size(), self.cells()?))
     }
 
+    /// The text cell of `rect` under the pointer, clamped into the pane.
+    fn local_of(&self, rect: Rect) -> (usize, usize) {
+        let cell = self.cell_metrics().map_or((0.0, 0.0), |(size, _)| size);
+        pointer::local(rect, self.pointer.position, cell)
+    }
+
     /// What is under `cell` in the active tab.
     fn hit_at(&self, cell: (u16, u16)) -> Hit {
         let Some(area) = self.pane_area() else {
@@ -170,7 +176,7 @@ impl App {
         let cell = outside.unwrap_or_else(|| pointer::clamped_cell(x, y, cell_size, size));
         match self.pointer.grab {
             Grab::Selecting { pane, rect } => {
-                let (col, row) = pointer::local(rect, cell);
+                let (col, row) = self.local_of(rect);
                 if let Some(terminal) = self.sessions.get(&pane) {
                     terminal.extend_selection(row, col);
                 }
@@ -179,7 +185,7 @@ impl App {
             Grab::Reporting { pane, rect, button } => {
                 if self.pointer.reported != Some(cell) {
                     self.pointer.reported = Some(cell);
-                    let local = pointer::local(rect, cell);
+                    let local = self.local_of(rect);
                     self.report(pane, MouseKind::Motion(Some(button)), local);
                 }
             }
@@ -223,7 +229,7 @@ impl App {
                 }
                 if let Hit::Pane(pane, rect) = self.hit_at(cell) {
                     self.pointer.reported = Some(cell);
-                    let local = pointer::local(rect, cell);
+                    let local = self.local_of(rect);
                     self.report(pane, MouseKind::Motion(None), local);
                 }
             }
@@ -304,7 +310,8 @@ impl App {
     /// pointer grabs the scroll bar.
     fn bar_strip(&self, rect: Rect) -> Option<(f64, f64)> {
         let ((width, _), _) = self.cell_metrics()?;
-        let right = f64::from(rect.col + rect.cols) * f64::from(width);
+        let right =
+            f64::from(rect.col + rect.cols - pointer::INSET_COLS.min(rect.cols)) * f64::from(width);
         Some((right - f64::from(BAR_GRAB), right))
     }
 
@@ -346,9 +353,11 @@ impl App {
         let Some(bar) = self.sessions.get(&pane).and_then(|t| t.scroll_state()) else {
             return false;
         };
-        let track = f32::from(rect.rows) * height;
-        let at = self.pointer.position.1 as f32 - f32::from(rect.row) * height;
-        let grip = match thumb(bar, usize::from(rect.rows), track) {
+        let rows = pointer::inner_size(rect).1;
+        let track = f32::from(rows) * height;
+        let at =
+            self.pointer.position.1 as f32 - pointer::text_origin(rect, (0.0, height)).1 as f32;
+        let grip = match thumb(bar, usize::from(rows), track) {
             Some((from, length)) if at >= from && at <= from + length => at - from,
             Some((_, length)) => length / 2.0,
             None => return false,
@@ -372,9 +381,12 @@ impl App {
         let Some(bar) = terminal.scroll_state() else {
             return;
         };
-        let track = f32::from(rect.rows) * height;
-        let top = self.pointer.position.1 as f32 - f32::from(rect.row) * height - grip;
-        terminal.scroll_to(offset_for(bar.history, usize::from(rect.rows), track, top));
+        let rows = pointer::inner_size(rect).1;
+        let track = f32::from(rows) * height;
+        let top = self.pointer.position.1 as f32
+            - pointer::text_origin(rect, (0.0, height)).1 as f32
+            - grip;
+        terminal.scroll_to(offset_for(bar.history, usize::from(rows), track, top));
         self.bar_until = Some(Instant::now() + crate::terminal::BAR_SHOWN);
         self.request_redraw();
     }
@@ -386,7 +398,7 @@ impl App {
         let Grab::Selecting { pane, rect } = self.pointer.grab else {
             return None;
         };
-        let ((_, height), size) = self.cell_metrics()?;
+        let ((_, height), _) = self.cell_metrics()?;
         let lines = pointer::edge_lines(self.pointer.position.1, rect, height);
         if lines == 0 {
             return None;
@@ -398,13 +410,11 @@ impl App {
         if due > now {
             return Some(due);
         }
-        let (x, y) = self.pointer.position;
-        let cell = pointer::clamped_cell(x, y, (self.cell_metrics()?.0 .0, height), size);
-        let (col, _) = pointer::local(rect, cell);
+        let (col, _) = self.local_of(rect);
         let row = if lines > 0 {
             0
         } else {
-            usize::from(rect.rows).saturating_sub(1)
+            usize::from(pointer::inner_size(rect).1).saturating_sub(1)
         };
         let terminal = self.sessions.get(&pane)?;
         terminal.scroll_lines(lines);
@@ -419,7 +429,7 @@ impl App {
         if self.tabs.focused() != Some(pane) && self.tabs.focus_pane(pane) {
             self.request_redraw();
         }
-        let local = pointer::local(rect, cell);
+        let local = self.local_of(rect);
         let Some(terminal) = self.sessions.get(&pane) else {
             return;
         };
@@ -448,14 +458,7 @@ impl App {
                 rect,
                 button: held,
             } if held == button => {
-                let cell = self
-                    .cell_metrics()
-                    .map(|(size, cells)| {
-                        let (x, y) = self.pointer.position;
-                        pointer::clamped_cell(x, y, size, cells)
-                    })
-                    .unwrap_or_default();
-                let local = pointer::local(rect, cell);
+                let local = self.local_of(rect);
                 self.report(pane, MouseKind::Release(button), local);
             }
             Grab::Selecting { pane, .. } if button == Button::Left => {
@@ -492,7 +495,7 @@ impl App {
             } else {
                 MouseKind::WheelDown
             };
-            let local = pointer::local(rect, cell);
+            let local = self.local_of(rect);
             for _ in 0..lines.unsigned_abs().min(MAX_WHEEL_REPORTS) {
                 self.report(pane, kind, local);
             }

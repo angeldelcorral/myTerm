@@ -171,6 +171,9 @@ pub struct PaneView<'a> {
     pub col: usize,
     pub row: usize,
     pub focus: Focus,
+    /// Whether the grid sits inside a margin within its cells, as the terminal
+    /// of a pane does; a full-window screen does not.
+    pub inset: bool,
     /// History position, or `None` while there is nothing to scroll.
     pub scroll: Option<ScrollBar>,
 }
@@ -400,8 +403,9 @@ fn rule_thickness(cell_width: f32) -> f32 {
     (cell_width / 6.0).round().max(1.0)
 }
 
-/// Width of the margin on each side of the cells, in cell widths.
-const PAD_COLS: f32 = 2.0;
+/// Width of the margin on each side of the window's cells, in cell widths. The
+/// margin lives inside each pane instead (`pointer::INSET_COLS`).
+const PAD_COLS: f32 = 0.0;
 
 /// Owns the wgpu surface, device and glyphon text pipeline for one window.
 pub struct Renderer {
@@ -696,8 +700,19 @@ impl Renderer {
 
         for view in panes {
             let grid = view.grid;
-            let pane_left = pad + view.col as f32 * cell_width;
-            let pane_top = view.row as f32 * line_height;
+            // The cells the pane owns, then the text inside its margin.
+            let (inset_x, inset_y) = if view.inset {
+                (
+                    f32::from(crate::pointer::INSET_COLS) * cell_width,
+                    crate::pointer::INSET_ROWS * line_height,
+                )
+            } else {
+                (0.0, 0.0)
+            };
+            let frame_left = pad + view.col as f32 * cell_width;
+            let frame_top = view.row as f32 * line_height;
+            let pane_left = frame_left + inset_x;
+            let pane_top = frame_top + inset_y;
             let pane_width = grid.cols() as f32 * cell_width;
             let pane_height = grid.rows() as f32 * line_height;
             let dim = view.focus == Focus::Inactive;
@@ -713,13 +728,13 @@ impl Renderer {
                     // The frame reaches the window edge on the sides where
                     // the pane ends there: the padding and the pixels left
                     // over by whole cells belong to the pane.
-                    let left = if view.col == 0 { 0.0 } else { pane_left };
-                    let top = pane_top;
-                    let mut right = pane_left + pane_width;
+                    let left = if view.col == 0 { 0.0 } else { frame_left };
+                    let top = frame_top;
+                    let mut right = pane_left + pane_width + inset_x;
                     if window_w as f32 - right < cell_width + pad {
                         right = window_w as f32;
                     }
-                    let mut bottom = pane_top + pane_height;
+                    let mut bottom = pane_top + pane_height + inset_y;
                     if window_h as f32 - bottom < line_height {
                         bottom = window_h as f32;
                     }

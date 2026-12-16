@@ -85,18 +85,42 @@ pub fn hit(
         .map_or(Hit::Nothing, |(pane, rect)| Hit::Pane(*pane, *rect))
 }
 
-/// The cell of `rect` nearest to `cell`, counted from the rect's corner. Used
-/// while dragging, when the pointer may leave the pane.
-pub fn local(rect: Rect, cell: (u16, u16)) -> (usize, usize) {
-    let col = cell
-        .0
-        .clamp(rect.col, rect.col + rect.cols.saturating_sub(1))
-        - rect.col;
-    let row = cell
-        .1
-        .clamp(rect.row, rect.row + rect.rows.saturating_sub(1))
-        - rect.row;
-    (usize::from(col), usize::from(row))
+/// Columns of margin inside a pane, on each side of its text.
+pub const INSET_COLS: u16 = 1;
+/// Rows of margin above and below a pane's text, in cell heights.
+pub const INSET_ROWS: f32 = 0.5;
+
+/// The size in cells of the terminal that lives in a pane `rect`: what is left
+/// after the margin.
+pub fn inner_size(rect: Rect) -> (u16, u16) {
+    let cols = rect.cols.saturating_sub(2 * INSET_COLS).max(1);
+    let rows = rect.rows.saturating_sub((2.0 * INSET_ROWS) as u16).max(1);
+    (cols, rows)
+}
+
+/// Where the text of a pane `rect` starts, in pixels, as `(left, top)`.
+pub fn text_origin(rect: Rect, cell: (f32, f32)) -> (f64, f64) {
+    (
+        (f64::from(rect.col) + f64::from(INSET_COLS)) * f64::from(cell.0),
+        (f64::from(rect.row) + f64::from(INSET_ROWS)) * f64::from(cell.1),
+    )
+}
+
+/// The text cell of pane `rect` under the pixel `pos`, counted from the
+/// text's corner. A position outside the text counts as the nearest cell.
+/// Used while dragging, when the pointer may leave the pane.
+pub fn local(rect: Rect, pos: (f64, f64), cell: (f32, f32)) -> (usize, usize) {
+    if cell.0 <= 0.0 || cell.1 <= 0.0 {
+        return (0, 0);
+    }
+    let (cols, rows) = inner_size(rect);
+    let (left, top) = text_origin(rect, cell);
+    let col = ((pos.0 - left) / f64::from(cell.0)).floor().max(0.0) as usize;
+    let row = ((pos.1 - top) / f64::from(cell.1)).floor().max(0.0) as usize;
+    (
+        col.min(usize::from(cols) - 1),
+        row.min(usize::from(rows) - 1),
+    )
 }
 
 /// Most lines a selection drag scrolls per step.
@@ -111,8 +135,8 @@ pub fn edge_lines(y: f64, rect: Rect, cell_height: f32) -> i32 {
         return 0;
     }
     let height = f64::from(cell_height);
-    let top = f64::from(rect.row) * height;
-    let bottom = (f64::from(rect.row) + f64::from(rect.rows)) * height;
+    let top = (f64::from(rect.row) + f64::from(INSET_ROWS)) * height;
+    let bottom = top + f64::from(inner_size(rect).1) * height;
     if y < top {
         (((top - y) / height).ceil() as i32).clamp(1, MAX_EDGE_LINES)
     } else if y >= bottom {
@@ -205,19 +229,20 @@ mod tests {
 
     #[test]
     fn a_drag_past_the_pane_edge_scrolls_faster_the_further_out() {
-        // Rows 2..12 of the window: pixels 40..240.
+        // Rows 2..12 of the window, less half a row of margin on each side:
+        // the text spans pixels 50..230.
         let pane = rect(0, 2, 10, 10);
         assert_eq!(edge_lines(100.0, pane, 20.0), 0, "inside");
-        assert_eq!(edge_lines(40.0, pane, 20.0), 0, "the first row");
-        assert_eq!(edge_lines(239.0, pane, 20.0), 0, "the last row");
-        assert_eq!(edge_lines(39.0, pane, 20.0), 1, "just above: older output");
-        assert_eq!(edge_lines(0.0, pane, 20.0), 2);
+        assert_eq!(edge_lines(50.0, pane, 20.0), 0, "the first row");
+        assert_eq!(edge_lines(229.0, pane, 20.0), 0, "the last row");
+        assert_eq!(edge_lines(49.0, pane, 20.0), 1, "just above: older output");
+        assert_eq!(edge_lines(10.0, pane, 20.0), 2);
         assert_eq!(
-            edge_lines(240.0, pane, 20.0),
+            edge_lines(230.0, pane, 20.0),
             -1,
             "just below: newer output"
         );
-        assert_eq!(edge_lines(290.0, pane, 20.0), -3);
+        assert_eq!(edge_lines(280.0, pane, 20.0), -3);
         assert_eq!(edge_lines(-9000.0, pane, 20.0), 10, "capped");
         assert_eq!(edge_lines(9000.0, pane, 20.0), -10, "capped");
     }
@@ -294,10 +319,18 @@ mod tests {
 
     #[test]
     fn local_cells_are_clamped_into_the_pane() {
+        // Text starts one column (10 px) and half a row (10 px) inside.
         let r = rect(41, 1, 39, 23);
-        assert_eq!(local(r, (45, 4)), (4, 3));
-        assert_eq!(local(r, (0, 0)), (0, 0));
-        assert_eq!(local(r, (200, 200)), (38, 22));
+        let at = |x, y| local(r, (x, y), CELL);
+        assert_eq!(at(420.0 + 45.0, 20.0 + 10.0 + 3.0 * 20.0 + 5.0), (4, 3));
+        assert_eq!(at(0.0, 0.0), (0, 0));
+        assert_eq!(at(9000.0, 9000.0), (36, 21));
+    }
+
+    #[test]
+    fn a_pane_keeps_a_margin_inside_its_cells() {
+        assert_eq!(inner_size(rect(0, 2, 80, 22)), (78, 21));
+        assert_eq!(inner_size(rect(0, 0, 2, 1)), (1, 1), "never empty");
     }
 
     #[test]

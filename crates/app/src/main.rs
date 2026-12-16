@@ -244,7 +244,8 @@ impl App {
         if updater::background_check_enabled(&self.config, |name| std::env::var(name).ok()) {
             updater::spawn_check(self.proxy.clone(), false);
         }
-        self.request_redraw();
+        // The first session was sized for the whole window: fit it to its pane.
+        self.relayout();
     }
 
     /// Show a release found while another screen was open, once none is.
@@ -883,14 +884,8 @@ impl App {
     /// Start a session sized for `rect`.
     fn spawn_in(&mut self, config: &Config, rect: Rect) -> Result<Terminal, String> {
         let id = self.take_session_id();
-        Terminal::spawn(
-            id,
-            config,
-            None,
-            rect.cols.max(1),
-            rect.rows.max(1),
-            self.proxy.clone(),
-        )
+        let (cols, rows) = pointer::inner_size(rect);
+        Terminal::spawn(id, config, None, cols, rows, self.proxy.clone())
     }
 
     /// Give every session, in every tab, the size its pane now has.
@@ -898,7 +893,8 @@ impl App {
         if let Some(area) = self.pane_area() {
             for (pane, rect) in self.tabs.all_rects(area) {
                 if let Some(terminal) = self.sessions.get_mut(&pane) {
-                    terminal.resize(rect.cols.max(1), rect.rows.max(1));
+                    let (cols, rows) = pointer::inner_size(rect);
+                    terminal.resize(cols, rows);
                 }
             }
         }
@@ -1126,6 +1122,7 @@ impl App {
                     col: 0,
                     row: 0,
                     focus: Focus::Only,
+                    inset: false,
                     scroll: None,
                 }],
                 &[],
@@ -1165,6 +1162,7 @@ impl App {
                         (true, false) if broadcasting => Focus::Active,
                         (true, false) => Focus::Inactive,
                     },
+                    inset: true,
                     scroll: *bar,
                 })
                 .collect();

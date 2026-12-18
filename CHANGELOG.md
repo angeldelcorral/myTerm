@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-18
+
+### Added
+
+- The installer's shell setup offers ble.sh autocomplete for bash. It builds
+  ble.sh into `~/.local` with `git` and `make`, or reuses an existing install,
+  and loads it from `~/.bashrc` with a block at the top and one at the end.
+
 ## [1.2.6] - 2026-12-16
 
 ### Added

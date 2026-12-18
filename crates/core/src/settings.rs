@@ -678,6 +678,17 @@ impl SettingsScreen {
         rows
     }
 
+    /// Set the color row `index` to `text` (`#rrggbb`), as if it were typed.
+    pub fn paint_row(&mut self, index: usize, text: &str) -> SettingsAction {
+        match self.rows.get(index).map(|row| (row.field, &row.kind)) {
+            Some((Field::Color(key), Kind::Color(_))) if !self.is_busy() => {
+                self.selected = index;
+                self.commit_color(key, text)
+            }
+            _ => SettingsAction::None,
+        }
+    }
+
     /// The values of a choice row, as labels, and the one in use.
     pub fn choices(&self, index: usize) -> Option<(Vec<String>, usize)> {
         match &self.rows.get(index)?.kind {
@@ -1765,5 +1776,20 @@ mod tests {
         assert_eq!(s.notice(), "");
         s.set_notice("Saved.");
         assert_eq!(s.notice(), "Saved.");
+    }
+
+    #[test]
+    fn painting_a_color_row_saves_it_and_shows_it() {
+        let mut s = screen();
+        let index = s
+            .rows_on(Page::Colors)
+            .into_iter()
+            .find(|r| r.label == "Text")
+            .unwrap()
+            .index;
+        let action = s.paint_row(index, "#112233");
+        assert!(matches!(action, SettingsAction::Save(_)));
+        assert_eq!(color_value(&s, "Text"), "#112233");
+        assert_eq!(s.paint_row(0, "#112233"), SettingsAction::None);
     }
 }

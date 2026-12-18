@@ -54,6 +54,56 @@ pub enum Hit {
     Option(usize),
     /// Leave the list without picking.
     Back,
+    /// The color swatch of a color row: opens the palette.
+    Swatch(usize),
+    /// A color of the open palette.
+    Shade(Rgb),
+}
+
+/// The palette shown in place of a page while a color is being chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette {
+    /// The color row being set.
+    pub row: usize,
+    pub title: &'static str,
+}
+
+/// Hues across and lightness steps down the palette.
+const HUES: usize = 24;
+const SHADES: usize = 9;
+
+/// The color at `hue` (0..1), full saturation, and `lightness` (0..1).
+fn hsl((h, s, l): (f32, f32, f32)) -> Rgb {
+    let a = s * l.min(1.0 - l);
+    let channel = |n: f32| {
+        let k = (n + h * 12.0) % 12.0;
+        let v = l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
+        (v * 255.0).round() as u8
+    };
+    (channel(0.0), channel(8.0), channel(4.0))
+}
+
+/// The palette: a row of greys, then every hue from light to dark.
+fn shades() -> Vec<Vec<Rgb>> {
+    let mut rows = vec![(0..HUES)
+        .map(|c| {
+            let v = (255.0 * (1.0 - c as f32 / (HUES - 1) as f32)).round() as u8;
+            (v, v, v)
+        })
+        .collect::<Vec<_>>()];
+    for r in 0..SHADES {
+        let lightness = 0.92 - r as f32 * (0.80 / (SHADES - 1) as f32);
+        rows.push(
+            (0..HUES)
+                .map(|c| hsl((c as f32 / HUES as f32, 0.85, lightness)))
+                .collect(),
+        );
+    }
+    rows
+}
+
+fn hex_of((r, g, b): Rgb) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// The list of values shown in place of a page while one is being picked.
@@ -193,6 +243,7 @@ pub fn build(
     scroll: f32,
     follow: Option<usize>,
     picker: Option<&Picker>,
+    palette: Option<&Palette>,
     measure: Measure<'_>,
 ) -> Frame {
     let (width, height) = size;
@@ -232,9 +283,10 @@ pub fn build(
     // Content.
     let left = SIDEBAR_WIDTH + MARGIN;
     let card_width = (width - left - MARGIN).max(120.0);
-    match picker {
-        Some(picker) => {
-            let title = format!("\u{2039} {}", picker.title);
+    let back_title = picker.map(|p| p.title).or_else(|| palette.map(|p| p.title));
+    match back_title {
+        Some(name) => {
+            let title = format!("\u{2039} {name}");
             frame.label(&title, left, 24.0, 24.0, TEXT, true);
             let hit_width = measure(&title, 24.0, true, false) + 16.0;
             frame.zone(left, 18.0, hit_width, 40.0, Hit::Back);
@@ -242,7 +294,7 @@ pub fn build(
         None => frame.label(page.label(), left, 24.0, 24.0, TEXT, true),
     }
 
-    if page == Page::About && picker.is_none() {
+    if page == Page::About && picker.is_none() && palette.is_none() {
         let (version, path) = screen.about();
         frame.label(&version, left, 88.0, 18.0, TEXT, true);
         frame.label(
@@ -262,14 +314,14 @@ pub fn build(
         top: CONTENT_TOP - 8.0,
         bottom: height - 44.0,
     };
-    let rows = if picker.is_some() {
+    let rows = if picker.is_some() || palette.is_some() {
         Vec::new()
     } else {
         screen.rows_on(page)
     };
     let items = picker.map_or(rows.len(), |p| p.options.len());
     let mut first = CONTENT_TOP;
-    if page == Page::Colors && picker.is_none() {
+    if page == Page::Colors && picker.is_none() && palette.is_none() {
         first += PREVIEW_HEIGHT + 16.0;
     }
     let row_top = |i: usize| first + i as f32 * (ROW_HEIGHT + ROW_GAP);
@@ -295,7 +347,7 @@ pub fn build(
     frame.clip = Some(clip);
     frame.scroll = scroll;
     frame.scrolling = true;
-    if page == Page::Colors && picker.is_none() {
+    if page == Page::Colors && picker.is_none() && palette.is_none() {
         preview(
             &mut frame,
             screen,
@@ -324,6 +376,9 @@ pub fn build(
         }
     }
     frame.scrolling = false;
+    if let Some(palette) = palette {
+        palette_view(&mut frame, screen, page, palette, hover, (left, card_width));
+    }
     if max_scroll > 0.0 {
         // A thin thumb at the right edge: where the view sits in the content.
         let track = clip.bottom - clip.top;
@@ -332,7 +387,9 @@ pub fn build(
         frame.fill(width - 8.0, at, 4.0, thumb, OFF);
     }
 
-    let notice = if picker.is_some() {
+    let notice = if palette.is_some() {
+        "Click a color to use it. Esc goes back; type a hex on the row."
+    } else if picker.is_some() {
         "Click a value to use it. Esc goes back."
     } else {
         screen.notice()
@@ -341,6 +398,54 @@ pub fn build(
         frame.label(notice, left, height - 36.0, 13.0, MUTED, false);
     }
     frame
+}
+
+/// The palette of the color row `palette.row`: the value in use, then a grid
+/// of greys and hues to click.
+fn palette_view(
+    frame: &mut Frame,
+    screen: &SettingsScreen,
+    page: Page,
+    palette: &Palette,
+    hover: Option<Hit>,
+    (left, width): (f32, f32),
+) {
+    let value = screen
+        .rows_on(page)
+        .into_iter()
+        .find(|r| r.index == palette.row)
+        .and_then(|r| match r.control {
+            Control::Color { value, .. } => Some(value),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let top = CONTENT_TOP;
+    frame.fill(left - 1.0, top - 1.0, 42.0, 42.0, OFF);
+    match parse_hex(&value) {
+        Some(color) => frame.fill(left, top, 40.0, 40.0, color),
+        None => frame.fill(left, top, 40.0, 40.0, FIELD),
+    }
+    let shown = if value.is_empty() { "auto" } else { &value };
+    frame.mono_label(shown, left + 56.0, centered(top, 40.0, 16.0), 16.0, TEXT);
+
+    let grid = shades();
+    let cell = (width / HUES as f32).floor().min(28.0);
+    let grid_top = top + 64.0;
+    for (r, row) in grid.iter().enumerate() {
+        // A gap under the greys separates them from the hues.
+        let y = grid_top + r as f32 * cell + if r > 0 { 8.0 } else { 0.0 };
+        for (c, color) in row.iter().enumerate() {
+            let x = left + c as f32 * cell;
+            frame.fill(x, y, cell, cell, *color);
+            if hover == Some(Hit::Shade(*color)) {
+                frame.fill(x, y, cell, 2.0, TEXT);
+                frame.fill(x, y + cell - 2.0, cell, 2.0, TEXT);
+                frame.fill(x, y, 2.0, cell, TEXT);
+                frame.fill(x + cell - 2.0, y, 2.0, cell, TEXT);
+            }
+            frame.zone(x, y, cell, cell, Hit::Shade(*color));
+        }
+    }
 }
 
 fn option_card(
@@ -513,16 +618,27 @@ fn row_card(
                 14.0,
                 tint,
             );
-            if let Some(color) = color {
-                frame.fill(
-                    right - swatch - 1.0,
-                    middle(swatch) - 1.0,
-                    swatch + 2.0,
-                    swatch + 2.0,
-                    OFF,
-                );
-                frame.fill(right - swatch, middle(swatch), swatch, swatch, color);
-            }
+            frame.fill(
+                right - swatch - 1.0,
+                middle(swatch) - 1.0,
+                swatch + 2.0,
+                swatch + 2.0,
+                OFF,
+            );
+            frame.fill(
+                right - swatch,
+                middle(swatch),
+                swatch,
+                swatch,
+                color.unwrap_or(FIELD),
+            );
+            frame.zone(
+                right - swatch - 1.0,
+                middle(swatch) - 1.0,
+                swatch + 2.0,
+                swatch + 2.0,
+                Hit::Swatch(row.index),
+            );
         }
         Control::Shortcut {
             keys,
@@ -709,6 +825,8 @@ pub struct SettingsWindow {
     follow: Option<usize>,
     /// The list of values being picked from, in place of the page.
     picker: Option<Picker>,
+    /// The color palette being picked from, in place of the page.
+    palette: Option<Palette>,
 }
 
 impl SettingsWindow {
@@ -739,6 +857,7 @@ impl SettingsWindow {
             modifiers: ModifiersState::empty(),
             follow: None,
             picker: None,
+            palette: None,
         };
         this.select_first_row();
         this.window.request_redraw();
@@ -770,6 +889,7 @@ impl SettingsWindow {
             return;
         }
         self.picker = None;
+        self.palette = None;
         self.page = page;
         self.scroll = 0.0;
         self.select_first_row();
@@ -889,7 +1009,24 @@ impl SettingsWindow {
                 Outcome::None
             }
             Some(Hit::Option(i)) => self.pick(i),
+            Some(Hit::Swatch(i)) => {
+                let title = self
+                    .screen
+                    .rows_on(self.page)
+                    .into_iter()
+                    .find(|r| r.index == i)
+                    .map_or("", |r| r.label);
+                self.screen.select(i);
+                self.palette = Some(Palette { row: i, title });
+                self.scroll = 0.0;
+                Outcome::None
+            }
+            Some(Hit::Shade(color)) => match &self.palette {
+                Some(palette) => Outcome::Act(self.screen.paint_row(palette.row, &hex_of(color))),
+                None => Outcome::None,
+            },
             Some(Hit::Back) => {
+                self.palette = None;
                 self.picker = None;
                 self.scroll = 0.0;
                 self.follow = self.selected_row();
@@ -904,6 +1041,13 @@ impl SettingsWindow {
 
     fn key(&mut self, event: &KeyEvent) -> Outcome {
         if event.state != ElementState::Pressed {
+            return Outcome::None;
+        }
+        if self.palette.is_some() {
+            if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                self.palette = None;
+                self.scroll = 0.0;
+            }
             return Outcome::None;
         }
         if self.picker.is_some() {
@@ -1032,6 +1176,7 @@ impl SettingsWindow {
             self.scroll,
             self.follow.take(),
             self.picker.as_ref(),
+            self.palette.as_ref(),
             &mut |text, px, bold, mono| canvas.text_width(text, px, bold, mono),
         );
         self.scroll = frame.scroll;
@@ -1080,6 +1225,7 @@ mod tests {
             0.0,
             None,
             None,
+            None,
             &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
         )
     }
@@ -1100,6 +1246,7 @@ mod tests {
             scroll,
             follow,
             Some(&picker),
+            None,
             &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
         )
     }
@@ -1164,6 +1311,7 @@ mod tests {
             None,
             (760.0, 520.0),
             0.0,
+            None,
             None,
             None,
             &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
@@ -1297,6 +1445,7 @@ mod tests {
             scroll,
             follow,
             None,
+            None,
             &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
         )
     }
@@ -1399,5 +1548,48 @@ mod tests {
         for fill in f.fills.iter().filter(|fill| fill.height == ROW_HEIGHT) {
             assert!(fill.left + fill.width <= 760.0 - MARGIN + 0.01);
         }
+    }
+
+    #[test]
+    fn the_palette_offers_every_hue_and_greys_and_a_click_picks_one() {
+        let screen = screen();
+        let row = screen
+            .rows_on(Page::Colors)
+            .into_iter()
+            .find(|r| matches!(r.control, Control::Color { .. }))
+            .expect("a color row")
+            .index;
+        let palette = Palette { row, title: "Text" };
+        let f = build(
+            &screen,
+            Page::Colors,
+            None,
+            (900.0, 680.0),
+            0.0,
+            None,
+            None,
+            Some(&palette),
+            &mut |text, px, _, _| text.chars().count() as f32 * px * 0.5,
+        );
+        let shades = f
+            .zones
+            .iter()
+            .filter(|z| matches!(z.hit, Hit::Shade(_)))
+            .count();
+        assert_eq!(shades, HUES * (SHADES + 1));
+        assert!(f.zones.iter().any(|z| z.hit == Hit::Back));
+    }
+
+    #[test]
+    fn a_color_row_has_a_swatch_that_opens_the_palette() {
+        let f = frame(Page::Colors, (900.0, 680.0));
+        assert!(f.zones.iter().any(|z| matches!(z.hit, Hit::Swatch(_))));
+    }
+
+    #[test]
+    fn hsl_gives_known_colors() {
+        assert_eq!(hsl((0.0, 1.0, 0.5)), (255, 0, 0));
+        assert_eq!(hsl((1.0 / 3.0, 1.0, 0.5)), (0, 255, 0));
+        assert_eq!(hex_of((0x89, 0xb4, 0xfa)), "#89b4fa");
     }
 }

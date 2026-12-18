@@ -126,13 +126,14 @@ macro_rules! preset {
 }
 
 /// The presets, the first being the built-in default.
-pub const PRESETS: [Preset; 7] = [
+pub const PRESETS: [Preset; 8] = [
     preset!("Default", "#d8dee9", "#1e1e2e", "#f5e0dc", "#89b4fa"),
     preset!("Dracula", "#f8f8f2", "#282a36", "#f8f8f2", "#bd93f9"),
     preset!("Nord", "#d8dee9", "#2e3440", "#d8dee9", "#88c0d0"),
     preset!("Tokyo Night", "#c0caf5", "#1a1b26", "#c0caf5", "#7aa2f7"),
     preset!("Gruvbox Dark", "#ebdbb2", "#282828", "#ebdbb2", "#83a598"),
     preset!("Solarized Dark", "#839496", "#002b36", "#93a1a1", "#268bd2"),
+    preset!("Matrix", "#00ff41", "#0d0208", "#00ff41", "#008f11"),
     preset!("Light", "#383a42", "#fafafa", "#526fff", "#4078f2"),
 ];
 

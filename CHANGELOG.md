@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-18
+
+### Added
+
+- A Matrix color preset (green on black) in the settings window.
+
 ## [1.2.9] - 2026-12-18
 
 ### Added

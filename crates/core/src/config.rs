@@ -286,6 +286,13 @@ impl Config {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(err) => return Err(err.into()),
         };
+        // A file that is already invalid is the real problem; say what is wrong
+        // in it instead of blaming the key being saved.
+        if let Err(err) = toml::from_str::<Config>(&existing) {
+            return Err(ConfigError::Parse(format!(
+                "the current file is invalid, fix it by hand first: {err}"
+            )));
+        }
         let updated = set_key_in_text(&existing, table, key, raw);
         // The edit is line-based, so a file written in a form it does not know
         // (an inline table, dotted keys, a multi-line string holding a `[table]`
@@ -1020,6 +1027,26 @@ mod tests {
             config.shell_env().get("OSH_THEME").map(String::as_str),
             Some("agnoster")
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_already_invalid_file_is_reported_as_such_and_left_untouched() {
+        let dir = std::env::temp_dir().join(format!("myterm-invalid-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = "[shell]\nprogram = \"bash\"\n";
+        std::fs::write(&path, original).unwrap();
+        let result = Config::save_value(&path, Some("font"), "line_height", "1.3");
+        match result {
+            Err(ConfigError::Parse(msg)) => {
+                assert!(msg.contains("current file is invalid"), "{msg}");
+                assert!(msg.contains("shell"), "{msg}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

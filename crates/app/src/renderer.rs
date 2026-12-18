@@ -862,7 +862,7 @@ impl Renderer {
                 run.row as f32 * line_height
                     + (run.rows.max(1) as f32 - run.scale) * line_height / 2.0
                     // Enlarged glyphs sit low in their line box; lift them.
-                    - (run.scale - 1.0).max(0.0) * 0.09 * line_height,
+                    - (run.scale - 1.0).max(0.0) * 0.25 * line_height,
                 window_bounds,
             ));
             buffers.push(buffer);

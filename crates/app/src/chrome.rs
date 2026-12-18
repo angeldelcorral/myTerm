@@ -24,8 +24,9 @@ const GEAR_COLS: usize = 6;
 /// Blank columns before the cog glyph.
 const GEAR_LEFT: usize = 2;
 /// How many times larger than the text the cog is drawn. A cog's ink is about
-/// 0.8 of its font size, so twice fits the two rows of the bar with room.
-const GEAR_SCALE: f32 = 2.0;
+/// 0.8 of its font size, so one and a half times leaves a margin all round
+/// inside the two rows of the bar.
+const GEAR_SCALE: f32 = 1.5;
 /// The button after the last tab that opens a new one.
 const NEW_TAB: &str = "  +  ";
 /// Blank columns on each side of a tab's text.
@@ -399,7 +400,7 @@ mod tests {
         assert_eq!(runs[0].col, GEAR_LEFT);
         assert_eq!(runs[0].fill, None);
         assert!(
-            runs[0].scale >= 2.0,
+            runs[0].scale > 1.0,
             "the cog is drawn larger than the text"
         );
         assert_eq!(runs[0].rows, usize::from(BAR_ROWS));

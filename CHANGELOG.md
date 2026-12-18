@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.9] - 2026-12-18
+
+### Added
+
+- Color rows in the settings window open a palette of greys and hues to click,
+  besides typing the hex value.
+
+### Fixed
+
+- The settings cog in the tab bar is smaller and centered, no longer touching
+  the bottom edge of the bar.
+
 ## [1.2.8] - 2026-12-18
 
 ### Fixed

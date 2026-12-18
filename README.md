@@ -85,6 +85,9 @@ run it.
 On a first install, the interactive screen first walks you through your shell,
 and only shows what fits your system: which shell to use, whether to make it your
 login shell, whether to install oh-my-bash / oh-my-zsh / oh-my-posh, whether to
+add [ble.sh](https://github.com/akinomyoga/ble.sh) autocomplete to bash (built into
+`~/.local` with `git` and `make`, or reused when already installed; it adds a
+block at the top and one at the end of `~/.bashrc`), whether to
 carry the `alias` and `export` lines of `~/.bashrc` over to `~/.zshrc` (when
 switching to zsh; `~/.bashrc` is not changed), and whether to keep a backup of
 your shell files under a name you choose (`~/.config/myterm/backups/<name>`).

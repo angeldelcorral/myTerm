@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use myterm_core::setup::{self, Item, Probe, Status, TargetOs, Tool};
 use myterm_core::Config;
 
+use crate::blesh;
 use crate::plan::Env;
 
 use crate::shellsetup::{self, Cmd, Extras};
@@ -24,6 +25,8 @@ pub struct Inputs {
     pub shells: Vec<String>,
     /// Frameworks the system can offer, from `myterm_core::setup::items`.
     pub items: Vec<Item>,
+    /// ble.sh as found on this machine.
+    pub blesh: blesh::Detected,
     /// Used to name the default backup.
     pub stamp: String,
 }
@@ -33,16 +36,18 @@ pub enum Step {
     Shell,
     Login,
     Framework,
+    Autocomplete,
     Migrate,
     Backup,
     BackupName,
     Summary,
 }
 
-const ORDER: [Step; 7] = [
+const ORDER: [Step; 8] = [
     Step::Shell,
     Step::Login,
     Step::Framework,
+    Step::Autocomplete,
     Step::Migrate,
     Step::Backup,
     Step::BackupName,
@@ -80,6 +85,7 @@ pub fn detect(env: &Env) -> Inputs {
         current_shell: probe.current_shell.clone(),
         shells: Config::available_shells(),
         items: setup::items(os, &probe),
+        blesh: blesh::detect(&env.home),
         stamp: today(),
     }
 }
@@ -120,6 +126,7 @@ pub struct Wizard {
     shell: Option<String>,
     login: bool,
     framework: Option<Tool>,
+    blesh: bool,
     migrate: bool,
     backup: bool,
     pub name: String,
@@ -145,6 +152,7 @@ impl Wizard {
             shell: None,
             login: false,
             framework: None,
+            blesh: false,
             migrate: false,
             backup: true,
             name,
@@ -176,6 +184,13 @@ impl Wizard {
                     && self.shell.as_deref() != Some(self.inputs.current_shell.as_str())
             }
             Step::Framework => self.framework_items().next().is_some(),
+            Step::Autocomplete => {
+                self.target_shell() == "bash"
+                    && self.inputs.os != TargetOs::Windows
+                    // oh-my-bash replaces ~/.bashrc, so what is there now is lost.
+                    && (self.framework == Some(Tool::OhMyBash)
+                        || !blesh::configured(&self.bashrc_text()))
+            }
             Step::Migrate => {
                 self.shell.as_deref() == Some("zsh")
                     && self.inputs.current_shell == "bash"
@@ -190,7 +205,7 @@ impl Wizard {
     }
 
     fn changes_anything(&self) -> bool {
-        self.shell.is_some() || self.framework.is_some() || self.migrate
+        self.shell.is_some() || self.framework.is_some() || self.blesh || self.migrate
     }
 
     fn bashrc_text(&self) -> String {
@@ -259,6 +274,28 @@ impl Wizard {
                 rows.push(opt("None", "skip: install no framework"));
                 rows
             }
+            Step::Autocomplete => {
+                let det = &self.inputs.blesh;
+                let first = match (&det.installed, det.missing.is_empty()) {
+                    (Some(path), _) => opt(
+                        "Yes, enable ble.sh",
+                        format!(
+                            "already installed ({}); adds two blocks to ~/.bashrc",
+                            path.display()
+                        ),
+                    ),
+                    (None, true) => opt(
+                        "Yes, install ble.sh",
+                        "git clone + make install into ~/.local; adds two blocks to ~/.bashrc",
+                    ),
+                    (None, false) => Opt {
+                        label: "Install ble.sh".into(),
+                        detail: format!("needs {} on your PATH", det.missing.join(", ")),
+                        enabled: false,
+                    },
+                };
+                vec![first, opt("No", "skip: bash keeps its own line editor")]
+            }
             Step::Migrate => vec![
                 opt(
                     "Yes, carry over my aliases and exports",
@@ -277,7 +314,7 @@ impl Wizard {
     /// Row that is highlighted when a step opens: the safe or expected one.
     fn default_cursor(&self) -> usize {
         match self.step {
-            Step::Framework => self.options().len().saturating_sub(1),
+            Step::Framework | Step::Autocomplete => self.options().len().saturating_sub(1),
             _ => 0,
         }
     }
@@ -360,6 +397,7 @@ impl Wizard {
                 self.shell = picked;
                 // A different shell invalidates what was chosen for the last one.
                 self.framework = None;
+                self.blesh = false;
                 self.login = false;
                 self.migrate = false;
                 self.go(Step::Shell);
@@ -372,6 +410,10 @@ impl Wizard {
                 let items: Vec<Tool> = self.framework_items().map(|i| i.tool).collect();
                 self.framework = items.get(self.cursor).copied();
                 self.go(Step::Framework);
+            }
+            Step::Autocomplete => {
+                self.blesh = self.cursor == 0;
+                self.go(Step::Autocomplete);
             }
             Step::Migrate => {
                 self.migrate = self.cursor == 0;
@@ -387,12 +429,10 @@ impl Wizard {
         Flow::Stay
     }
 
-    /// Everything to do besides copying myTerm's own files.
-    pub fn extras(&self) -> Extras {
-        let framework = self
-            .framework
-            .and_then(|tool| self.inputs.items.iter().find(|i| i.tool == tool));
-        let commands = framework
+    /// The chosen framework's install commands.
+    fn framework_commands(&self) -> Vec<Cmd> {
+        self.framework
+            .and_then(|tool| self.inputs.items.iter().find(|i| i.tool == tool))
             .and_then(|item| item.plan.as_ref())
             .map(|plan| {
                 plan.steps
@@ -403,11 +443,33 @@ impl Wizard {
                     })
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// The build to run for ble.sh, when it is chosen and not installed yet.
+    fn blesh_commands(&self) -> Vec<Cmd> {
+        if self.blesh && self.inputs.blesh.installed.is_none() {
+            vec![blesh::install_command()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Everything to do besides copying myTerm's own files.
+    pub fn extras(&self) -> Extras {
+        let mut commands = self.framework_commands();
+        commands.extend(self.blesh_commands());
         let shell = self.shell.clone();
         Extras {
             backup: (self.changes_anything() && self.backup).then(|| self.name.clone()),
             commands,
+            blesh: self.blesh.then(|| {
+                self.inputs
+                    .blesh
+                    .installed
+                    .clone()
+                    .unwrap_or_else(|| self.inputs.home.join(blesh::USER_INSTALL))
+            }),
             migrate: self.migrate,
             save_shell: shell.clone(),
             login_shell: shell.filter(|_| self.login).map(|s| Cmd {
@@ -437,8 +499,14 @@ impl Wizard {
                 None => "Framework: none".to_string(),
             },
         );
-        for cmd in &extras.commands {
+        for cmd in self.framework_commands() {
             lines.push(format!("  runs: {}", cmd.command));
+        }
+        if self.blesh {
+            lines.push("Autocomplete: ble.sh (loaded from ~/.bashrc)".to_string());
+            for cmd in self.blesh_commands() {
+                lines.push(format!("  runs: {}", cmd.command));
+            }
         }
         if self.migrate {
             let plan = shellsetup::plan_migration(&self.bashrc_text());
@@ -471,6 +539,10 @@ impl Wizard {
                 "Also make it your login shell for the whole system?",
             ),
             Step::Framework => ("Prompt framework", "Install a prompt framework for it?"),
+            Step::Autocomplete => (
+                "Autocomplete",
+                "Add ble.sh for autocomplete and syntax highlighting in bash?",
+            ),
             Step::Migrate => (
                 "Migration",
                 "Carry your aliases and exports from bash over to zsh?",
@@ -540,6 +612,7 @@ mod tests {
                     Status::Blocked("needs curl".into()),
                 ),
             ],
+            blesh: blesh::Detected::default(),
             stamp: "20261207".into(),
         }
     }
@@ -571,6 +644,9 @@ mod tests {
         press(&mut w, &[Key::Enter]);
         assert_eq!(w.step, Step::Framework);
         assert_eq!(w.cursor, w.options().len() - 1, "None is preselected");
+        press(&mut w, &[Key::Enter]);
+        assert_eq!(w.step, Step::Autocomplete);
+        assert_eq!(w.cursor, w.options().len() - 1, "No is preselected");
         press(&mut w, &[Key::Enter]);
         assert_eq!(w.step, Step::Summary);
         assert!(w.extras().is_empty());
@@ -693,5 +769,84 @@ mod tests {
         let mut w = Wizard::new(data);
         press(&mut w, &[Key::Down, Key::Enter]);
         assert_ne!(w.step, Step::Login);
+    }
+
+    fn with_blesh(
+        home: PathBuf,
+        current: &str,
+        installed: bool,
+        missing: Vec<&'static str>,
+    ) -> Wizard {
+        let mut i = inputs(home.clone(), current);
+        i.blesh = blesh::Detected {
+            installed: installed.then(|| home.join(blesh::USER_INSTALL)),
+            missing,
+        };
+        Wizard::new(i)
+    }
+
+    /// Keep the shell and skip the framework: lands on the next step.
+    fn to_autocomplete(w: &mut Wizard) {
+        press(w, &[Key::Enter, Key::Enter]); // keep bash; framework None (default row)
+    }
+
+    #[test]
+    fn autocomplete_is_offered_for_bash_and_installing_it_runs_the_build() {
+        let mut w = with_blesh(home(Some("alias a=b\n")), "bash", false, vec![]);
+        press(&mut w, &[Key::Enter, Key::Enter]); // keep bash; framework None
+        assert_eq!(w.step, Step::Autocomplete);
+        assert_eq!(labels(&w), vec!["Yes, install ble.sh", "No"]);
+        assert_eq!(w.cursor, 1, "skipping is the default row");
+        press(&mut w, &[Key::Up, Key::Enter]);
+        let extras = w.extras();
+        assert_eq!(extras.commands, vec![blesh::install_command()]);
+        assert!(extras.blesh.is_some());
+        assert!(w
+            .summary()
+            .iter()
+            .any(|l| l.contains("Autocomplete: ble.sh")));
+    }
+
+    #[test]
+    fn an_existing_install_is_enabled_without_building_it() {
+        let h = home(Some("alias a=b\n"));
+        let mut w = with_blesh(h.clone(), "bash", true, vec![]);
+        press(&mut w, &[Key::Enter, Key::Enter]);
+        assert_eq!(labels(&w)[0], "Yes, enable ble.sh");
+        press(&mut w, &[Key::Up, Key::Enter]);
+        let extras = w.extras();
+        assert!(extras.commands.is_empty());
+        assert_eq!(extras.blesh, Some(h.join(blesh::USER_INSTALL)));
+    }
+
+    #[test]
+    fn missing_build_tools_block_the_install_and_say_which() {
+        let mut w = with_blesh(home(None), "bash", false, vec!["gawk"]);
+        press(&mut w, &[Key::Enter, Key::Enter]);
+        let rows = w.options();
+        assert!(!rows[0].enabled);
+        assert!(rows[0].detail.contains("gawk"), "{rows:?}");
+        press(&mut w, &[Key::Up, Key::Enter]);
+        assert_eq!(w.step, Step::Autocomplete, "a blocked row cannot be chosen");
+    }
+
+    #[test]
+    fn autocomplete_is_not_offered_for_other_shells_or_when_already_configured() {
+        let mut w = with_blesh(home(None), "fish", false, vec![]);
+        press(&mut w, &[Key::Enter]);
+        assert_ne!(w.step, Step::Autocomplete);
+
+        let configured = home(Some("source /usr/share/blesh/ble.sh --noattach\n"));
+        let mut w = with_blesh(configured, "bash", false, vec![]);
+        to_autocomplete(&mut w);
+        assert_ne!(w.step, Step::Autocomplete);
+    }
+
+    #[test]
+    fn oh_my_bash_still_gets_the_offer_because_it_replaces_bashrc() {
+        let configured = home(Some("source /usr/share/blesh/ble.sh --noattach\n"));
+        let mut w = with_blesh(configured, "bash", false, vec![]);
+        press(&mut w, &[Key::Enter, Key::Up, Key::Up, Key::Enter]); // keep bash; oh-my-bash
+        assert_eq!(w.step, Step::Autocomplete);
     }
 }

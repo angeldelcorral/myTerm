@@ -907,6 +907,7 @@ mod tests {
             current_shell: "bash".into(),
             shells: vec!["bash".into(), "zsh".into()],
             items: Vec::new(),
+            blesh: Default::default(),
             stamp: "20261207".into(),
         }
     }
@@ -941,7 +942,7 @@ mod tests {
     fn an_update_skips_the_shell_setup() {
         let h = home();
         let mut m = wizard_model(&h);
-        press(&mut m, &[Key::Enter, Key::Enter]); // open the setup, keep bash: summary
+        press(&mut m, &[Key::Enter, Key::Enter, Key::Enter]); // open the setup, keep bash, skip autocomplete: summary
         assert!(matches!(m.screen, Screen::Wizard(_)));
         press(&mut m, &[Key::Enter]); // install
         let mut again = wizard_model(&h);
@@ -955,7 +956,7 @@ mod tests {
         let h = home();
         std::fs::write(h.join(".bashrc"), "alias a=b\n").unwrap();
         let mut m = wizard_model(&h);
-        press(&mut m, &[Key::Enter, Key::Enter]); // keep bash; no frameworks to offer
+        press(&mut m, &[Key::Enter, Key::Enter, Key::Enter]); // open the setup, keep bash, skip autocomplete
         let summary = screen_text(&m);
         assert!(summary.contains("will not be touched"), "{summary}");
         press(&mut m, &[Key::Enter]);

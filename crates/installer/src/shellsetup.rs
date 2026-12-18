@@ -35,6 +35,9 @@ pub struct Extras {
     pub backup: Option<String>,
     /// Prerequisites and the framework install, in order.
     pub commands: Vec<Cmd>,
+    /// The `ble.sh` file to load from `~/.bashrc` (its install, when needed, is
+    /// one of `commands`).
+    pub blesh: Option<PathBuf>,
     /// Carry aliases and exports from `~/.bashrc` to `~/.zshrc`.
     pub migrate: bool,
     /// Shell to save as `shell` in myTerm's `config.toml`.
@@ -46,6 +49,7 @@ pub struct Extras {
 impl Extras {
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
+            && self.blesh.is_none()
             && !self.migrate
             && self.save_shell.is_none()
             && self.login_shell.is_none()
@@ -212,8 +216,8 @@ pub fn migrate(home: &Path) -> Result<usize, String> {
 /// Runs one command in the terminal; `Ok(false)` means it failed.
 pub type Runner<'a> = &'a mut dyn FnMut(&str, &str) -> io::Result<bool>;
 
-/// Apply the confirmed extras in order: backup, commands, migration, myTerm's
-/// shell, login shell. Stops at the first failure so later steps never build
+/// Apply the confirmed extras in order: backup, commands, ble.sh, migration,
+/// myTerm's shell, login shell. Stops at the first failure so later steps never build
 /// on a broken one. Returns the report lines and whether everything worked.
 pub fn apply(extras: &Extras, home: &Path, config_path: &Path, run: Runner) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
@@ -250,6 +254,16 @@ pub fn apply(extras: &Extras, home: &Path, config_path: &Path, run: Runner) -> (
             }
             Err(error) => {
                 lines.push(format!("Could not run `{}`: {error}", cmd.label));
+                return (lines, false);
+            }
+        }
+    }
+    if let Some(path) = &extras.blesh {
+        match crate::blesh::enable(home, path) {
+            Ok(true) => lines.push("ble.sh autocomplete enabled in ~/.bashrc.".to_string()),
+            Ok(false) => lines.push("~/.bashrc already loads ble.sh.".to_string()),
+            Err(error) => {
+                lines.push(format!("Could not enable ble.sh: {error}"));
                 return (lines, false);
             }
         }
@@ -418,6 +432,7 @@ export LONG=a\\
                     command: "echo 2".into(),
                 },
             ],
+            blesh: None,
             migrate: true,
             save_shell: Some("zsh".into()),
             login_shell: Some(Cmd {
@@ -473,5 +488,34 @@ export LONG=a\\
         assert!(lines[0].starts_with("Backup failed"));
         assert_eq!(ran, 0);
         assert!(!home.join(".zshrc").exists());
+    }
+
+    #[test]
+    fn apply_wires_blesh_into_bashrc_after_the_commands() {
+        let home = home();
+        std::fs::write(home.join(".bashrc"), "alias a=b\n").unwrap();
+        let extras = Extras {
+            commands: vec![Cmd {
+                label: "build".into(),
+                command: "build".into(),
+            }],
+            blesh: Some(home.join(crate::blesh::USER_INSTALL)),
+            ..Extras::default()
+        };
+        let mut order = Vec::new();
+        let bashrc = home.join(".bashrc");
+        let (lines, ok) = apply(&extras, &home, &home.join("c.toml"), &mut |label, _| {
+            order.push((label.to_string(), read(bashrc.clone())));
+            Ok(true)
+        });
+        assert!(ok, "{lines:?}");
+        assert_eq!(
+            order[0].1, "alias a=b\n",
+            "the command runs before ~/.bashrc changes"
+        );
+        assert!(read(bashrc).contains("--noattach"));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("ble.sh autocomplete enabled")));
     }
 }

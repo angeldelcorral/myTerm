@@ -399,10 +399,7 @@ mod tests {
         assert_eq!(runs[0].text.trim(), "\u{2699}");
         assert_eq!(runs[0].col, GEAR_LEFT);
         assert_eq!(runs[0].fill, None);
-        assert!(
-            runs[0].scale > 1.0,
-            "the cog is drawn larger than the text"
-        );
+        assert!(runs[0].scale > 1.0, "the cog is drawn larger than the text");
         assert_eq!(runs[0].rows, usize::from(BAR_ROWS));
     }
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-19
+
+### Added
+
+- The shell step of the installer, the Ctrl+Shift+S picker and the Shell row in settings now explain pwsh (PowerShell 7) and powershell (Windows PowerShell 5.1), which read different profiles.
+
 ## [1.3.3] - 2026-12-19
 
 ### Fixed

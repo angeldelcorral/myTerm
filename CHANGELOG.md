@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-19
+
+### Fixed
+
+- On Windows the shell showed an empty pane with no prompt: myTerm now answers the cursor position and device attribute queries that ConPTY waits for before printing.
+- On Windows the default shell is now PowerShell 7 (pwsh) when installed, so its profile (oh-my-posh and the rest) is loaded; Windows PowerShell is the fallback.
+
 ## [1.3.2] - 2026-12-19
 
 ### Fixed

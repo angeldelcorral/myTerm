@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "myterm"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "arboard",
  "glyphon",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "myterm-core"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "portable-pty",
  "serde",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "myterm-installer"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "myterm-core",
  "ratatui",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "myterm-update"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "myterm-core",
  "serde_json",

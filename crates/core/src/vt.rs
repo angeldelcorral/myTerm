@@ -41,6 +41,8 @@ pub struct VtParser {
     modes: TermModes,
     /// Number of BEL characters seen (useful for notifications).
     pub bell_count: u64,
+    /// Answers to the program's queries, waiting to be written to the PTY.
+    replies: Vec<u8>,
 }
 
 impl VtParser {
@@ -62,7 +64,15 @@ impl VtParser {
             mouse: MouseModes::default(),
             modes: TermModes::default(),
             bell_count: 0,
+            replies: Vec::new(),
         }
+    }
+
+    /// Take the answers to the queries seen so far (cursor position, device
+    /// attributes). They must be written back to the child: ConPTY and many
+    /// shells wait for them before printing anything.
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.replies)
     }
 
     pub fn grid(&self) -> &Grid {
@@ -287,8 +297,21 @@ impl VtParser {
                 let margin = |i: usize| params.get(i).copied().unwrap_or(0) as usize;
                 self.grid.set_scroll_region(margin(0), margin(1));
             }
-            // Ansi modes, device reports and tab stops are TODO.
-            'h' | 'l' | 'n' | 'c' | 'g' => {}
+            'n' => match params.first().copied().unwrap_or(0) {
+                5 => self.replies.extend_from_slice(b"\x1b[0n"),
+                6 => {
+                    let (row, col) = self.grid.cursor();
+                    let report = format!("\x1b[{};{}R", row + 1, col + 1);
+                    self.replies.extend_from_slice(report.as_bytes());
+                }
+                _ => {}
+            },
+            // Primary device attributes: a VT100 with advanced video.
+            'c' if params.first().copied().unwrap_or(0) == 0 => {
+                self.replies.extend_from_slice(b"\x1b[?1;2c");
+            }
+            // Ansi modes and tab stops are TODO.
+            'h' | 'l' | 'c' | 'g' => {}
             _ => {}
         }
     }
@@ -522,6 +545,54 @@ mod tests {
         let mut p = parser();
         p.feed(b"\x1b[2;3HX");
         assert_eq!(p.grid().cell(1, 2).ch, 'X');
+    }
+
+    #[test]
+    fn cursor_position_report_answers_with_one_based_row_and_column() {
+        let mut p = parser();
+        p.feed(b"\x1b[2;3H\x1b[6n");
+        assert_eq!(p.take_replies(), b"\x1b[2;3R");
+    }
+
+    #[test]
+    fn cursor_position_report_at_the_origin() {
+        let mut p = parser();
+        p.feed(b"\x1b[6n");
+        assert_eq!(p.take_replies(), b"\x1b[1;1R");
+    }
+
+    #[test]
+    fn status_report_says_the_terminal_is_fine() {
+        let mut p = parser();
+        p.feed(b"\x1b[5n");
+        assert_eq!(p.take_replies(), b"\x1b[0n");
+    }
+
+    #[test]
+    fn primary_device_attributes_identify_a_vt100_with_options() {
+        let mut p = parser();
+        p.feed(b"\x1b[c");
+        assert_eq!(p.take_replies(), b"\x1b[?1;2c");
+        p.feed(b"\x1b[0c");
+        assert_eq!(p.take_replies(), b"\x1b[?1;2c");
+    }
+
+    #[test]
+    fn replies_are_taken_once_and_split_chunks_still_answer() {
+        let mut p = parser();
+        p.feed(b"\x1b[6");
+        assert!(p.take_replies().is_empty());
+        p.feed(b"n");
+        assert_eq!(p.take_replies(), b"\x1b[1;1R");
+        assert!(p.take_replies().is_empty());
+    }
+
+    #[test]
+    fn private_and_unknown_reports_get_no_answer() {
+        let mut p = parser();
+        // `CSI ? 6 n` (DECXCPR) and `CSI > c` are not answered.
+        p.feed(b"\x1b[?6n\x1b[>c\x1b[7n");
+        assert!(p.take_replies().is_empty());
     }
 
     #[test]

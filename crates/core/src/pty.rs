@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use thiserror::Error;
@@ -9,6 +10,28 @@ use thiserror::Error;
 /// The child's output stream, decoupled from the session so it can be read on
 /// a dedicated thread.
 pub type PtyReader = Box<dyn Read + Send>;
+
+/// The child's input stream, shared so the reader thread can answer the
+/// child's queries (cursor position, device attributes) while the session
+/// still types into it.
+#[derive(Clone)]
+pub struct PtyWriter(Arc<Mutex<Box<dyn Write + Send>>>);
+
+impl PtyWriter {
+    fn new(inner: Box<dyn Write + Send>) -> Self {
+        Self(Arc::new(Mutex::new(inner)))
+    }
+
+    /// Write `data` and flush it.
+    pub fn write_all(&self, data: &[u8]) -> std::io::Result<()> {
+        let mut inner = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.write_all(data)?;
+        inner.flush()
+    }
+}
 
 /// Errors that can occur while setting up or driving a PTY session.
 #[derive(Debug, Error)]
@@ -88,7 +111,7 @@ fn process_name(pid: u32) -> Option<String> {
 /// An interactive PTY session running a child process.
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: PtyWriter,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     cols: u16,
     rows: u16,
@@ -164,7 +187,7 @@ impl PtySession {
         Ok((
             Self {
                 master: pair.master,
-                writer,
+                writer: PtyWriter::new(writer),
                 child,
                 cols,
                 rows,
@@ -175,8 +198,12 @@ impl PtySession {
 
     /// Write input to the child.
     pub fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
-        self.writer.write_all(data)?;
-        self.writer.flush()
+        self.writer.write_all(data)
+    }
+
+    /// A handle to the child's input that other threads can write to.
+    pub fn writer(&self) -> PtyWriter {
+        self.writer.clone()
     }
 
     /// Resize the PTY, notifying the child via SIGWINCH (Unix) or ConPTY (Windows).

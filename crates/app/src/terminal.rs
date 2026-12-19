@@ -15,7 +15,9 @@ pub const BAR_SHOWN: Duration = Duration::from_millis(1200);
 use myterm_core::modes::TermModes;
 use myterm_core::mouse::MouseModes;
 use myterm_core::selection::Point;
-use myterm_core::{Config, Granularity, Grid, PtySession, ScrollView, Selection, VtParser};
+use myterm_core::{
+    Config, Granularity, Grid, PtySession, PtyWriter, ScrollView, Selection, VtParser,
+};
 use winit::event_loop::EventLoopProxy;
 
 /// Events sent from background threads back to the winit event loop.
@@ -87,10 +89,11 @@ impl Terminal {
             config.scrollback,
         )));
         let shared = Arc::clone(&parser);
+        let writer = pty.writer();
 
         std::thread::Builder::new()
             .name("myterm-pty-reader".to_string())
-            .spawn(move || read_loop(id, reader, shared, proxy))
+            .spawn(move || read_loop(id, reader, shared, writer, proxy))
             .map_err(|err| format!("failed to start reader thread: {err}"))?;
 
         let label = std::path::Path::new(&shell)
@@ -319,6 +322,7 @@ fn read_loop(
     id: u64,
     mut reader: myterm_core::PtyReader,
     parser: Arc<Mutex<VtParser>>,
+    writer: PtyWriter,
     proxy: EventLoopProxy<UserEvent>,
 ) {
     let mut buffer = [0u8; 8192];
@@ -326,11 +330,19 @@ fn read_loop(
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                {
+                let replies = {
                     let mut parser = parser
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     parser.feed(&buffer[..read]);
+                    parser.take_replies()
+                };
+                // Answer the child's queries (cursor position, device
+                // attributes) without holding the parser lock.
+                if !replies.is_empty() {
+                    if let Err(err) = writer.write_all(&replies) {
+                        eprintln!("myterm: failed to answer the child: {err}");
+                    }
                 }
                 if proxy.send_event(UserEvent::Wake).is_err() {
                     return;

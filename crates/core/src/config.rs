@@ -1,6 +1,7 @@
 //! User configuration loaded from TOML.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -353,16 +354,25 @@ impl Config {
     }
 
     /// `$XDG_CONFIG_HOME/myterm/config.toml` or `~/.config/myterm/config.toml`.
+    ///
+    /// `HOME` is unset when launched from Explorer or a Windows launcher, so
+    /// `USERPROFILE` is the fallback. The layout stays `~/.config` on every OS.
     pub fn default_path() -> PathBuf {
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-            PathBuf::from(xdg).join("myterm").join("config.toml")
-        } else if let Ok(home) = std::env::var("HOME") {
-            PathBuf::from(home)
+        let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+        Self::config_path_from(
+            var("XDG_CONFIG_HOME"),
+            var("HOME").or_else(|| var("USERPROFILE")),
+        )
+    }
+
+    fn config_path_from(xdg: Option<OsString>, home: Option<OsString>) -> PathBuf {
+        match (xdg, home) {
+            (Some(xdg), _) => PathBuf::from(xdg).join("myterm").join("config.toml"),
+            (None, Some(home)) => PathBuf::from(home)
                 .join(".config")
                 .join("myterm")
-                .join("config.toml")
-        } else {
-            PathBuf::from("config.toml")
+                .join("config.toml"),
+            (None, None) => PathBuf::from("config.toml"),
         }
     }
 
@@ -703,6 +713,34 @@ fn has_execute_permission(_metadata: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn os(s: &str) -> Option<OsString> {
+        Some(OsString::from(s))
+    }
+
+    #[test]
+    fn config_path_prefers_xdg_config_home() {
+        let path = Config::config_path_from(os("/x"), os("/h"));
+        assert_eq!(path, Path::new("/x").join("myterm").join("config.toml"));
+    }
+
+    #[test]
+    fn config_path_falls_back_to_dot_config_under_home() {
+        let path = Config::config_path_from(None, os("/h"));
+        let expected = Path::new("/h")
+            .join(".config")
+            .join("myterm")
+            .join("config.toml");
+        assert_eq!(path, expected);
+    }
+
+    #[test]
+    fn config_path_without_any_home_is_relative() {
+        assert_eq!(
+            Config::config_path_from(None, None),
+            Path::new("config.toml")
+        );
+    }
 
     fn shell_of(text: &str) -> Option<String> {
         Config::load_from_str(text).unwrap().shell

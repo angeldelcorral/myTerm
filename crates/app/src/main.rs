@@ -1,5 +1,10 @@
 //! myTerm: a fast, native, cross-platform terminal emulator.
 
+// A console-subsystem exe makes Windows open an extra console window whenever
+// it is launched from Explorer or a launcher. `attach_parent_console` restores
+// `--help`, `--version` and error output when started from a terminal.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod blink;
 mod canvas;
 mod chrome;
@@ -1549,7 +1554,44 @@ fn unthrottle_egl() {
     }
 }
 
+/// Route stdout/stderr to the console that started us, if there is one.
+///
+/// The GUI subsystem starts with no console and null standard handles, so
+/// `println!` and `eprintln!` would otherwise vanish. Launched from a launcher
+/// there is no parent console and this does nothing, so no window appears.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
+
+    // SAFETY: plain Win32 calls; the handles opened below are leaked on
+    // purpose because they must stay valid for the life of the process.
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+        for id in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let current = GetStdHandle(id);
+            // Redirected output (a pipe or file) already has a valid handle.
+            if !current.is_null() && current != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE
+            {
+                continue;
+            }
+            if let Ok(out) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+                SetStdHandle(id, out.into_raw_handle());
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    attach_parent_console();
     unthrottle_egl();
     let cli = read_command_line();
     // Fail early on a directory that is not there, instead of opening a window

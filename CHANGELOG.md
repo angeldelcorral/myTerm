@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-19
+
+### Fixed
+
+- On Windows, launching myTerm from Explorer or a launcher no longer opens an extra console window behind it. --help, --version and error output still reach the terminal that started it.
+
 ## [1.3.1] - 2026-12-18
 
 ### Fixed

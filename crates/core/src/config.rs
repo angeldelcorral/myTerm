@@ -370,12 +370,21 @@ impl Config {
         toml::to_string_pretty(self).map_err(|err| ConfigError::Parse(err.to_string()))
     }
 
-    /// The shell to launch, falling back to `$SHELL` then `/bin/sh`.
+    /// The shell to launch, falling back to `$SHELL` then a platform default
+    /// (`powershell.exe` on Windows, `/bin/sh` elsewhere).
     pub fn resolved_shell(&self) -> String {
         self.shell
             .clone()
             .or_else(|| std::env::var("SHELL").ok())
-            .unwrap_or_else(|| "/bin/sh".to_string())
+            .unwrap_or_else(|| Self::platform_default_shell().to_string())
+    }
+
+    fn platform_default_shell() -> &'static str {
+        if cfg!(windows) {
+            "powershell.exe"
+        } else {
+            "/bin/sh"
+        }
     }
 
     /// Environment variables to pass to the child shell.

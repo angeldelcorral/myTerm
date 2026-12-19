@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-18
+
+### Fixed
+
+- myTerm closed right after opening when launched from Explorer or a launcher on Windows: the default shell is now powershell.exe instead of /bin/sh.
+- The config path and updater state no longer fall back to a relative path when HOME is unset; USERPROFILE is used instead.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

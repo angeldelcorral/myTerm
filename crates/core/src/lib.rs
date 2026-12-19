@@ -31,7 +31,7 @@ pub mod welcome;
 pub use cell::{Attrs, Cell, Color};
 pub use config::Config;
 pub use grid::Grid;
-pub use picker::ShellPicker;
+pub use picker::{shell_hint, ShellPicker};
 pub use pty::{PtyError, PtyReader, PtySession, PtyWriter};
 pub use selection::{Granularity, Selection};
 pub use setup::{command_line, SetupAction, SetupMenu};

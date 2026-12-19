@@ -91,12 +91,33 @@ impl ShellPicker {
                     bold: true,
                     ..Attrs::default()
                 };
-                write_line(&mut grid, row, &format!("> {shell}"), attrs);
+                write_line(&mut grid, row, &format!("> {}", shell_label(shell)), attrs);
             } else {
-                write_line(&mut grid, row, &format!("  {shell}"), plain);
+                write_line(&mut grid, row, &format!("  {}", shell_label(shell)), plain);
             }
         }
         grid
+    }
+}
+
+/// A short explanation for shells that are easy to confuse, or `None`.
+///
+/// `pwsh` and `powershell` are different programs with different profiles, so
+/// every place that lists shells shows this next to the name.
+pub fn shell_hint(shell: &str) -> Option<&'static str> {
+    let name = shell_name(shell).to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        "pwsh" => Some("PowerShell 7, loads your $PROFILE"),
+        "powershell" => Some("Windows PowerShell 5.1, a different $PROFILE than pwsh"),
+        _ => None,
+    }
+}
+
+/// `shell` with its hint, as one line of a menu.
+pub fn shell_label(shell: &str) -> String {
+    match shell_hint(shell) {
+        Some(hint) => format!("{shell}  {hint}"),
+        None => shell.to_string(),
     }
 }
 
@@ -174,6 +195,34 @@ mod tests {
         assert_eq!(row_text(&grid, 4), "> zsh");
         assert!(grid.cell(4, 0).attrs.bold);
         assert!(!grid.cell(3, 0).attrs.bold);
+    }
+
+    #[test]
+    fn hints_tell_powershell_7_from_windows_powershell() {
+        let pwsh = shell_hint("pwsh").expect("pwsh has a hint");
+        let old = shell_hint("powershell").expect("powershell has a hint");
+        assert!(pwsh.contains("PowerShell 7"), "{pwsh}");
+        assert!(old.contains("5.1"), "{old}");
+        assert_ne!(pwsh, old);
+    }
+
+    #[test]
+    fn hints_match_paths_and_exe_suffixes_and_skip_other_shells() {
+        assert_eq!(
+            shell_hint(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+            shell_hint("pwsh")
+        );
+        assert_eq!(shell_hint("PowerShell.EXE"), shell_hint("powershell"));
+        assert_eq!(shell_hint("bash"), None);
+    }
+
+    #[test]
+    fn render_shows_the_hint_after_the_shell_name() {
+        let picker = ShellPicker::new(names(&["pwsh", "bash"]), "pwsh");
+        let grid = picker.render(80, 10);
+        let hint = shell_hint("pwsh").unwrap();
+        assert_eq!(row_text(&grid, 3), format!("> pwsh  {hint}"));
+        assert_eq!(row_text(&grid, 4), "  bash");
     }
 
     #[test]

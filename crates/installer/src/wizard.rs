@@ -108,6 +108,15 @@ pub struct Opt {
     pub enabled: bool,
 }
 
+/// What the shell step says about a shell: the hint for `pwsh` and
+/// `powershell`, which are easy to mix up, else the generic line.
+fn shell_detail(shell: &str) -> String {
+    match myterm_core::shell_hint(shell) {
+        Some(hint) => format!("use it in myTerm: {hint}"),
+        None => "use it in myTerm".to_string(),
+    }
+}
+
 fn opt(label: impl Into<String>, detail: impl Into<String>) -> Opt {
     Opt {
         label: label.into(),
@@ -240,7 +249,7 @@ impl Wizard {
                         .shells
                         .iter()
                         .filter(|s| **s != self.inputs.current_shell)
-                        .map(|s| opt(s.clone(), "use it in myTerm")),
+                        .map(|s| opt(s.clone(), shell_detail(s))),
                 );
                 rows
             }
@@ -759,6 +768,32 @@ mod tests {
         press(&mut w, &[Key::Down, Key::Enter]);
         assert_eq!(w.step, Step::Summary);
         assert_eq!(w.extras().backup, None);
+    }
+
+    #[test]
+    fn the_shell_step_tells_pwsh_from_powershell() {
+        let mut data = inputs(home(None), "");
+        data.os = TargetOs::Windows;
+        data.shells = vec!["pwsh".into(), "powershell".into(), "bash".into()];
+        let w = Wizard::new(data);
+        let detail = |name: &str| {
+            w.options()
+                .into_iter()
+                .find(|o| o.label == name)
+                .map(|o| o.detail)
+                .unwrap_or_default()
+        };
+        assert!(
+            detail("pwsh").contains("PowerShell 7"),
+            "{}",
+            detail("pwsh")
+        );
+        assert!(
+            detail("powershell").contains("5.1"),
+            "{}",
+            detail("powershell")
+        );
+        assert_eq!(detail("bash"), "use it in myTerm");
     }
 
     #[test]

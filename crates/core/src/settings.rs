@@ -341,6 +341,12 @@ fn choice(mut options: Vec<(String, String)>, current: &str) -> Kind {
     Kind::Choice { options, at }
 }
 
+/// How a shell reads in the Shell row: its name, plus a hint for the ones that
+/// are easy to confuse (`pwsh` and `powershell`).
+fn shell_option_label(shell: &str) -> String {
+    crate::picker::shell_label(shell_name(shell))
+}
+
 /// The entry of `shells` that is the same program as `current`, else `current`.
 fn known_shell_value(shells: &[String], current: &str) -> String {
     shells
@@ -394,7 +400,7 @@ impl SettingsScreen {
         let shell = config.resolved_shell();
         let shell_options = shells
             .iter()
-            .map(|s| (shell_name(s).to_string(), s.clone()))
+            .map(|s| (shell_option_label(s), s.clone()))
             .collect();
         let mut font_options = vec![("System monospace".to_string(), SYSTEM_MONOSPACE.to_string())];
         font_options.extend(
@@ -1120,6 +1126,15 @@ mod tests {
             s.press(SettingsKey::Left),
             SettingsAction::Save(Change::Shell("/bin/bash".into()))
         );
+    }
+
+    #[test]
+    fn the_shell_row_explains_pwsh_and_powershell_but_not_other_shells() {
+        let pwsh = shell_option_label(r"C:\Program Files\PowerShell\7\pwsh.exe");
+        assert!(pwsh.starts_with("pwsh  "), "{pwsh}");
+        assert!(pwsh.contains("PowerShell 7"), "{pwsh}");
+        assert!(shell_option_label("powershell").contains("5.1"));
+        assert_eq!(shell_option_label("/usr/bin/zsh"), "zsh");
     }
 
     #[test]

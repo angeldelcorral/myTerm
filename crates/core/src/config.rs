@@ -386,14 +386,20 @@ impl Config {
         self.shell
             .clone()
             .or_else(|| std::env::var("SHELL").ok())
-            .unwrap_or_else(|| Self::platform_default_shell().to_string())
+            .unwrap_or_else(|| {
+                let has_pwsh = cfg!(windows) && command_in_dirs("pwsh", &path_dirs());
+                Self::default_shell_for(cfg!(windows), has_pwsh).to_string()
+            })
     }
 
-    fn platform_default_shell() -> &'static str {
-        if cfg!(windows) {
-            "powershell.exe"
-        } else {
-            "/bin/sh"
+    /// The shell used when nothing is configured. On Windows PowerShell 7
+    /// (`pwsh`) wins when installed, because it reads the profile people set up
+    /// there; Windows PowerShell 5.1 reads a different one.
+    fn default_shell_for(windows: bool, has_pwsh: bool) -> &'static str {
+        match (windows, has_pwsh) {
+            (true, true) => "pwsh.exe",
+            (true, false) => "powershell.exe",
+            (false, _) => "/bin/sh",
         }
     }
 
@@ -716,6 +722,18 @@ mod tests {
 
     fn os(s: &str) -> Option<OsString> {
         Some(OsString::from(s))
+    }
+
+    #[test]
+    fn default_shell_prefers_pwsh_on_windows_and_falls_back_to_powershell() {
+        assert_eq!(Config::default_shell_for(true, true), "pwsh.exe");
+        assert_eq!(Config::default_shell_for(true, false), "powershell.exe");
+    }
+
+    #[test]
+    fn default_shell_is_bin_sh_off_windows_even_if_pwsh_exists() {
+        assert_eq!(Config::default_shell_for(false, true), "/bin/sh");
+        assert_eq!(Config::default_shell_for(false, false), "/bin/sh");
     }
 
     #[test]

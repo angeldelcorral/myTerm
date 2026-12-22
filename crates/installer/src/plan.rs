@@ -889,12 +889,12 @@ mod tests {
     fn uninstall_tidies_owned_directories_but_keeps_foreign_content() {
         let home = scratch();
         let e = env(Os::MacOs, &home);
-        apply(&plan_install(&e, &payload()), false).unwrap();
+        install_mac(&plan_install(&e, &payload()), false).unwrap();
         let app = home.join("Applications/myTerm.app");
         remove(&plan_uninstall(&e), false).unwrap();
         assert!(!app.exists(), "empty bundle directory should be removed");
 
-        apply(&plan_install(&e, &payload()), false).unwrap();
+        install_mac(&plan_install(&e, &payload()), false).unwrap();
         std::fs::write(app.join("Contents/user-note.txt"), b"mine").unwrap();
         remove(&plan_uninstall(&e), false).unwrap();
         assert!(

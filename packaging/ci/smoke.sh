@@ -39,6 +39,9 @@ case "$os" in
   macOS)
     installed="$prefix/myTerm.app/Contents/MacOS/myterm"
     plutil -lint "$prefix/myTerm.app/Contents/Info.plist" || fail "Info.plist is not valid"
+    plutil -extract NSLocalNetworkUsageDescription raw "$prefix/myTerm.app/Contents/Info.plist" > /dev/null ||
+      fail "the local network usage description is missing"
+    codesign --verify --strict "$prefix/myTerm.app" || fail "the app signature is not valid"
     [ -f "$prefix/myTerm.app/Contents/Resources/myterm.icns" ] || fail "icns missing"
     ;;
   Windows)
@@ -49,7 +52,8 @@ case "$os" in
     ;;
 esac
 [ -x "$installed" ] || fail "installed binary is not executable: $installed"
-cmp "$binary" "$installed" || fail "installed binary differs from the embedded one"
+# On macOS signing rewrites the binary, so the signature check above stands in.
+[ "$os" = macOS ] || cmp "$binary" "$installed" || fail "installed binary differs from the embedded one"
 
 again=$("$installer" --yes --prefix "$prefix")
 grep -q unchanged <<< "$again" || fail "a second install should report unchanged files"

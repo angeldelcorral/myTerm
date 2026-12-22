@@ -104,7 +104,9 @@ What it installs, for the current user only (no admin rights):
 | Windows | `%LOCALAPPDATA%\Programs\myTerm` and a Start Menu shortcut with the icon |
 
 An existing file with different contents is never overwritten silently: it is
-kept next to the new one as `<name>.myterm-backup`.
+kept next to the new one as `<name>.myterm-backup`. On macOS the backups go to
+`~/Applications/myTerm-backups`, outside the app bundle, and backups that earlier
+versions left inside the bundle are moved there.
 
 ```text
 myterm-installer [OPTIONS]
@@ -117,7 +119,8 @@ myterm-installer [OPTIONS]
 ```
 
 Uninstall removes exactly the files listed on its confirmation screen and
-leaves `*.myterm-backup` files in place. On macOS the app is not signed or
+leaves `*.myterm-backup` files in place. On macOS the installer signs the app
+ad-hoc so it can hold permissions such as local network access; it is not
 notarized, so Gatekeeper asks for confirmation the first time you open it.
 
 ### Build the installer yourself
@@ -280,7 +283,7 @@ If the file is missing or invalid, myTerm starts with built-in defaults.
   any other copy (a distro package, a `cargo` build) the screen shows the release
   page instead. Turn the background check off with `[update] check = false` or
   `MYTERM_NO_UPDATE_CHECK=1`; nothing is ever downloaded without your
-  confirmation. The installer keeps the binary it replaces next to the new one
+  confirmation. The installer keeps the binary it replaces
   as a `*.myterm-backup` file, so a bad update can be undone by hand. The skipped version and the
   time of the last check are kept in `update/state.json` beside `config.toml`.
 

@@ -67,7 +67,8 @@ Used by myTerm when it updates itself:
         --launch       Start myTerm again when done
 
 An existing file with different contents is never overwritten silently: it is
-kept next to the new one as <name>.myterm-backup.
+kept next to the new one as <name>.myterm-backup. On macOS the backups go to
+a myTerm-backups folder next to myTerm.app, and the app is signed ad-hoc.
 ";
 
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Options, CliError> {
@@ -315,6 +316,9 @@ pub(crate) fn describe(outcome: &Outcome, future: bool) -> String {
         ),
         Outcome::Removed(path) => format!("remove {}", path.display()),
         Outcome::Missing(path) => format!("skip {}", path.display()),
+        Outcome::Moved { from, to } => {
+            format!("move {} to {}", from.display(), to.display())
+        }
     }
 }
 

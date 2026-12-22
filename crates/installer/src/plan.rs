@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Target operating system of an installation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +91,11 @@ pub enum Outcome {
     Refreshed(PathBuf),
     Removed(PathBuf),
     Missing(PathBuf),
+    /// An old backup moved out of the macOS bundle.
+    Moved {
+        from: PathBuf,
+        to: PathBuf,
+    },
 }
 
 /// What a path in the layout holds.
@@ -102,6 +108,8 @@ enum Kind {
     Plist,
     Icns,
     Ico,
+    /// The macOS bundle seal. Empty until [`sign_plan`] fills it in.
+    Signature,
 }
 
 /// Sizes installed on Linux, as hicolor directories.
@@ -138,10 +146,15 @@ fn layout(env: &Env) -> (Vec<(PathBuf, Kind)>, Vec<PathBuf>) {
                 (contents.join("Info.plist"), Kind::Plist),
                 (contents.join("MacOS/myterm"), Kind::Binary),
                 (contents.join("Resources/myterm.icns"), Kind::Icns),
+                (
+                    contents.join("_CodeSignature/CodeResources"),
+                    Kind::Signature,
+                ),
             ];
             let dirs = vec![
                 contents.join("MacOS"),
                 contents.join("Resources"),
+                contents.join("_CodeSignature"),
                 contents,
                 root,
             ];
@@ -172,6 +185,7 @@ fn info_plist(version: &str) -> String {
 \t<key>CFBundleShortVersionString</key>\n\t<string>{version}</string>\n\
 \t<key>CFBundleVersion</key>\n\t<string>{version}</string>\n\
 \t<key>NSHighResolutionCapable</key>\n\t<true/>\n\
+\t<key>NSLocalNetworkUsageDescription</key>\n\t<string>myTerm needs local network access so commands such as ssh can reach devices on your network.</string>\n\
 </dict>\n\
 </plist>\n"
     )
@@ -191,6 +205,7 @@ fn contents_of(kind: Kind, payload: &Payload) -> Vec<u8> {
         Kind::Plist => info_plist(&payload.version).into_bytes(),
         Kind::Icns => payload.icns.clone(),
         Kind::Ico => payload.ico.clone(),
+        Kind::Signature => Vec::new(),
     }
 }
 
@@ -348,7 +363,7 @@ fn create_shortcut(shortcut: &Shortcut) -> io::Result<()> {
 
 /// Write every file in `plan`. With `dry_run`, only report what would happen.
 pub fn apply(plan: &Plan, dry_run: bool) -> io::Result<Vec<Outcome>> {
-    apply_with(plan, dry_run, &mut create_shortcut)
+    apply_with(plan, dry_run, &mut create_shortcut, &codesign)
 }
 
 /// Like [`apply`], with the shortcut creator injected (tests use a fake).
@@ -356,12 +371,35 @@ pub fn apply_with(
     plan: &Plan,
     dry_run: bool,
     make_shortcut: &mut dyn FnMut(&Shortcut) -> io::Result<()>,
+    sign: &dyn Fn(&Path) -> io::Result<()>,
 ) -> io::Result<Vec<Outcome>> {
-    let mut outcomes = plan
-        .files
+    let mut files = plan.files.clone();
+    let mut outcomes = Vec::new();
+    let mut backups = None;
+    // macOS keeps permissions such as local network access only for a signed
+    // app, and nothing but the app's own files may live inside the bundle.
+    if let (Os::MacOs, Some(app)) = (plan.os, plan.owned_dirs.last()) {
+        sign_files(app, &mut files, sign)?;
+        // Renames cannot cross volumes, so follow a linked app to where it is.
+        let real_app = if app.is_symlink() {
+            std::fs::canonicalize(app)?
+        } else {
+            app.clone()
+        };
+        let dir = real_app.with_file_name("myTerm-backups");
+        outcomes = move_old_backups(app, &dir, dry_run)?;
+        backups = Some(dir);
+    }
+    let promised: Vec<PathBuf> = outcomes
         .iter()
-        .map(|spec| apply_file(spec, dry_run))
-        .collect::<io::Result<Vec<_>>>()?;
+        .filter_map(|outcome| match outcome {
+            Outcome::Moved { to, .. } => Some(to.clone()),
+            _ => None,
+        })
+        .collect();
+    for spec in &files {
+        outcomes.push(apply_file(spec, backups.as_deref(), &promised, dry_run)?);
+    }
     for shortcut in &plan.shortcuts {
         let existed = shortcut.path.symlink_metadata().is_ok();
         if !dry_run {
@@ -379,7 +417,103 @@ pub fn apply_with(
     Ok(outcomes)
 }
 
-fn apply_file(spec: &FileSpec, dry_run: bool) -> io::Result<Outcome> {
+/// Sign a copy of the bundle in a temporary directory and take the signed
+/// files from it. Signing changes the executable, so comparing signed with
+/// signed is what lets a second install report it unchanged.
+fn sign_files(
+    app: &Path,
+    files: &mut [FileSpec],
+    sign: &dyn Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let stage = std::env::temp_dir().join(format!(
+        "myterm-sign-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    // Fails if the path already exists, so nobody can prepare it for us.
+    std::fs::create_dir(&stage)?;
+    let result = (|| {
+        let staged_app = stage.join("myTerm.app");
+        let staged = |path: &Path| {
+            path.strip_prefix(app)
+                .map(|relative| staged_app.join(relative))
+                .map_err(io::Error::other)
+        };
+        let seal = |spec: &FileSpec| spec.path.ends_with("_CodeSignature/CodeResources");
+        for spec in files.iter().filter(|spec| !seal(spec)) {
+            let mut copy = spec.clone();
+            copy.path = staged(&spec.path)?;
+            if let Some(dir) = copy.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            write_atomically(&copy)?;
+        }
+        sign(&staged_app)?;
+        for spec in files.iter_mut() {
+            spec.contents = std::fs::read(staged(&spec.path)?)?;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    result
+}
+
+/// Ad-hoc sign the whole bundle. macOS only.
+fn codesign(app: &Path) -> io::Result<()> {
+    let output = std::process::Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(app)
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "could not sign myTerm.app: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// Earlier installers kept backups next to each file, inside the bundle,
+/// which breaks its signature. Move them to `backups`.
+fn move_old_backups(app: &Path, backups: &Path, dry_run: bool) -> io::Result<Vec<Outcome>> {
+    let mut outcomes = Vec::new();
+    for dir in ["Contents", "Contents/MacOS", "Contents/Resources"] {
+        let entries = match std::fs::read_dir(app.join(dir)) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.contains(".myterm-backup") {
+                continue;
+            }
+            let mut to = backups.join(&name);
+            if to.symlink_metadata().is_ok() {
+                to = free_backup_name(&to, &[]);
+            }
+            if !dry_run {
+                std::fs::create_dir_all(backups)?;
+                std::fs::rename(entry.path(), &to)?;
+            }
+            outcomes.push(Outcome::Moved {
+                from: entry.path(),
+                to,
+            });
+        }
+    }
+    Ok(outcomes)
+}
+
+fn apply_file(
+    spec: &FileSpec,
+    backups: Option<&Path>,
+    promised: &[PathBuf],
+    dry_run: bool,
+) -> io::Result<Outcome> {
     let path = &spec.path;
     let existing = match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
@@ -389,7 +523,12 @@ fn apply_file(spec: &FileSpec, dry_run: bool) -> io::Result<Outcome> {
     if existing.as_deref() == Some(spec.contents.as_slice()) {
         return Ok(Outcome::Unchanged(path.clone()));
     }
-    let backup = existing.is_some().then(|| free_backup_name(path));
+    let backup = existing
+        .is_some()
+        .then(|| match (backups, path.file_name()) {
+            (Some(dir), Some(name)) => free_backup_name(&dir.join(name), promised),
+            _ => free_backup_name(path, promised),
+        });
     if dry_run {
         return Ok(match backup {
             Some(backup) => Outcome::Replaced {
@@ -404,6 +543,9 @@ fn apply_file(spec: &FileSpec, dry_run: bool) -> io::Result<Outcome> {
         std::fs::create_dir_all(dir)?;
     }
     if let Some(backup) = &backup {
+        if let Some(dir) = backup.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         std::fs::rename(path, backup)?;
     }
     write_atomically(spec)?;
@@ -417,14 +559,14 @@ fn apply_file(spec: &FileSpec, dry_run: bool) -> io::Result<Outcome> {
 }
 
 /// `<file>.myterm-backup`, or `-2`, `-3`... when earlier backups exist.
-fn free_backup_name(path: &Path) -> PathBuf {
+fn free_backup_name(path: &Path, promised: &[PathBuf]) -> PathBuf {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut candidate = path.with_file_name(format!("{name}.myterm-backup"));
     let mut n = 2;
-    while candidate.exists() {
+    while candidate.exists() || promised.contains(&candidate) {
         candidate = path.with_file_name(format!("{name}.myterm-backup-{n}"));
         n += 1;
     }
@@ -923,8 +1065,8 @@ mod tests {
             calls.push(s.path.clone());
             std::fs::write(&s.path, b"LNK")
         };
-        let first = apply_with(&plan, false, &mut fake).unwrap();
-        let second = apply_with(&plan, false, &mut fake).unwrap();
+        let first = apply_with(&plan, false, &mut fake, &fake_sign).unwrap();
+        let second = apply_with(&plan, false, &mut fake, &fake_sign).unwrap();
         let lnk = plan.shortcuts[0].path.clone();
         assert!(first.contains(&Outcome::Created(lnk.clone())), "{first:?}");
         assert!(
@@ -940,7 +1082,7 @@ mod tests {
         let home = scratch();
         let plan = plan_install(&windows_env(&home), &payload());
         let mut fake = |_: &Shortcut| -> io::Result<()> { panic!("must not run on a dry run") };
-        let outcomes = apply_with(&plan, true, &mut fake).unwrap();
+        let outcomes = apply_with(&plan, true, &mut fake, &fake_sign).unwrap();
         assert!(outcomes
             .iter()
             .any(|o| matches!(o, Outcome::Created(p) if p.ends_with("myTerm.lnk"))));
@@ -954,7 +1096,7 @@ mod tests {
         let plan = plan_install(&windows_env(&home), &payload());
         let mut fake =
             |_: &Shortcut| -> io::Result<()> { Err(io::Error::other("powershell failed")) };
-        let err = apply_with(&plan, false, &mut fake).unwrap_err();
+        let err = apply_with(&plan, false, &mut fake, &fake_sign).unwrap_err();
         assert!(err.to_string().contains("powershell failed"), "{err}");
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -965,7 +1107,7 @@ mod tests {
         let e = windows_env(&home);
         let plan = plan_install(&e, &payload());
         let mut fake = |s: &Shortcut| -> io::Result<()> { std::fs::write(&s.path, b"LNK") };
-        apply_with(&plan, false, &mut fake).unwrap();
+        apply_with(&plan, false, &mut fake, &fake_sign).unwrap();
         let lnk = plan.shortcuts[0].path.clone();
         assert!(present_paths(&plan_uninstall(&e)).contains(&lnk));
         let outcomes = remove(&plan_uninstall(&e), false).unwrap();
@@ -1078,6 +1220,170 @@ mod tests {
         assert!(apply(&plan_install(&e, &payload()), false).is_err());
         assert!(remove(&plan_uninstall(&e), false).is_err());
         assert_eq!(std::fs::read(bin.join("keep.txt")).unwrap(), b"mine");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    // ---- macOS bundle signing ----
+
+    /// Stands in for `codesign`: it changes the executable and writes the seal.
+    fn fake_sign(app: &Path) -> io::Result<()> {
+        let exe = app.join("Contents/MacOS/myterm");
+        let mut bytes = std::fs::read(&exe)?;
+        bytes.extend_from_slice(b"+SIGNED");
+        std::fs::write(&exe, bytes)?;
+        std::fs::create_dir_all(app.join("Contents/_CodeSignature"))?;
+        std::fs::write(app.join("Contents/_CodeSignature/CodeResources"), b"SEAL")
+    }
+
+    fn install_mac(plan: &Plan, dry_run: bool) -> io::Result<Vec<Outcome>> {
+        apply_with(plan, dry_run, &mut |_| Ok(()), &fake_sign)
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn macos_plist_explains_why_it_needs_the_local_network() {
+        let plan = plan_install(&env(Os::MacOs, Path::new("/Users/u")), &payload());
+        let plist = String::from_utf8(file(&plan, "Contents/Info.plist").contents.clone()).unwrap();
+        assert!(plist.contains("<key>NSLocalNetworkUsageDescription</key>"));
+    }
+
+    #[test]
+    fn macos_installs_the_signed_bundle_and_reinstalling_changes_nothing() {
+        let home = scratch();
+        let plan = plan_install(&env(Os::MacOs, &home), &payload());
+        install_mac(&plan, false).unwrap();
+        let contents = home.join("Applications/myTerm.app/Contents");
+        assert_eq!(
+            std::fs::read(contents.join("MacOS/myterm")).unwrap(),
+            b"BINARY+SIGNED"
+        );
+        assert_eq!(
+            std::fs::read(contents.join("_CodeSignature/CodeResources")).unwrap(),
+            b"SEAL"
+        );
+        let again = install_mac(&plan, false).unwrap();
+        assert!(
+            again.iter().all(|o| matches!(o, Outcome::Unchanged(_))),
+            "{again:?}"
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn macos_backups_stay_outside_the_bundle() {
+        let home = scratch();
+        let env = env(Os::MacOs, &home);
+        install_mac(&plan_install(&env, &payload()), false).unwrap();
+        let mut newer = payload();
+        newer.binary = b"NEWER".to_vec();
+        install_mac(&plan_install(&env, &newer), false).unwrap();
+        let apps = home.join("Applications");
+        assert_eq!(names(&apps.join("myTerm.app/Contents/MacOS")), ["myterm"]);
+        assert_eq!(
+            std::fs::read(apps.join("myTerm-backups/myterm.myterm-backup")).unwrap(),
+            b"BINARY+SIGNED"
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn macos_moves_backups_left_inside_the_bundle_out_of_it() {
+        let home = scratch();
+        let apps = home.join("Applications");
+        let contents = apps.join("myTerm.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(contents.join("MacOS/myterm.myterm-backup-2"), b"OLD").unwrap();
+        std::fs::write(contents.join("Info.plist.myterm-backup"), b"OLDPLIST").unwrap();
+        let plan = plan_install(&env(Os::MacOs, &home), &payload());
+
+        install_mac(&plan, true).unwrap();
+        assert!(
+            contents.join("Info.plist.myterm-backup").exists(),
+            "dry run"
+        );
+        assert!(!apps.join("myTerm-backups").exists(), "dry run");
+
+        install_mac(&plan, false).unwrap();
+        assert_eq!(names(&contents.join("MacOS")), ["myterm"]);
+        assert!(!contents.join("Info.plist.myterm-backup").exists());
+        let kept = apps.join("myTerm-backups");
+        assert_eq!(
+            std::fs::read(kept.join("myterm.myterm-backup-2")).unwrap(),
+            b"OLD"
+        );
+        assert_eq!(
+            std::fs::read(kept.join("Info.plist.myterm-backup")).unwrap(),
+            b"OLDPLIST"
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn macos_writes_nothing_when_signing_fails() {
+        let home = scratch();
+        let plan = plan_install(&env(Os::MacOs, &home), &payload());
+        let fail = |_: &Path| -> io::Result<()> { Err(io::Error::other("codesign failed")) };
+        assert!(apply_with(&plan, false, &mut |_| Ok(()), &fail).is_err());
+        assert!(!home.join("Applications").exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn macos_uninstall_removes_the_signature_and_the_bundle() {
+        let home = scratch();
+        let env = env(Os::MacOs, &home);
+        install_mac(&plan_install(&env, &payload()), false).unwrap();
+        remove(&plan_uninstall(&env), false).unwrap();
+        assert!(!home.join("Applications/myTerm.app").exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn macos_dry_run_names_the_backups_the_install_will_make() {
+        let home = scratch();
+        let env = env(Os::MacOs, &home);
+        install_mac(&plan_install(&env, &payload()), false).unwrap();
+        let contents = home.join("Applications/myTerm.app/Contents");
+        std::fs::write(contents.join("MacOS/myterm.myterm-backup"), b"OLD").unwrap();
+        let mut newer = payload();
+        newer.binary = b"NEWER".to_vec();
+        let plan = plan_install(&env, &newer);
+        let preview = install_mac(&plan, true).unwrap();
+        assert_eq!(preview, install_mac(&plan, false).unwrap());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn macos_keeps_backups_on_the_volume_a_linked_app_lives_on() {
+        let home = scratch();
+        let elsewhere = home.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("myTerm.app")).unwrap();
+        std::fs::create_dir_all(home.join("Applications")).unwrap();
+        std::os::unix::fs::symlink(
+            elsewhere.join("myTerm.app"),
+            home.join("Applications/myTerm.app"),
+        )
+        .unwrap();
+        let env = env(Os::MacOs, &home);
+        install_mac(&plan_install(&env, &payload()), false).unwrap();
+        let mut newer = payload();
+        newer.binary = b"NEWER".to_vec();
+        install_mac(&plan_install(&env, &newer), false).unwrap();
+        assert!(elsewhere
+            .join("myTerm-backups/myterm.myterm-backup")
+            .exists());
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--app-id` and `--title` command-line options, and the matching
+  `X-TerminalArg*` keys in the Linux desktop entry, so `xdg-terminal-exec` can
+  pass them along.
+
 ## [1.4.1] - 2026-12-22
 
 ### Fixed

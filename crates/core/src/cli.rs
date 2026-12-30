@@ -5,6 +5,7 @@
 //!
 //! Supported: `-e <command> [args...]` (everything after it is the command),
 //! `--` (same, for callers that prefer it), `--working-directory <dir>`,
+//! `--app-id <id>`, `--title <text>`, `--shortcuts`,
 //! `--help` and `--version`. Anything else is an error, so a launcher that
 //! passes a flag myTerm does not understand finds out instead of being ignored.
 
@@ -17,6 +18,10 @@ pub struct Cli {
     pub command: Option<Vec<String>>,
     /// Directory the first tab starts in.
     pub working_directory: Option<PathBuf>,
+    /// Wayland `app_id` / X11 class of the terminal window, for window rules.
+    pub app_id: Option<String>,
+    /// Title of the terminal window, in place of the configured one.
+    pub title: Option<String>,
     /// Print the usage and exit.
     pub help: bool,
     /// Print the version and exit.
@@ -54,6 +59,8 @@ Options:
                               Everything after -e belongs to the command.
   --                          Same as -e, for callers that use it as a separator.
   --working-directory DIR     Start the first tab in DIR.
+  --app-id ID                 Set the window's Wayland app_id / X11 class.
+  --title TITLE               Set the window title.
   --shortcuts                 Print every keyboard shortcut and any problem with
                               [keys] in config.toml, then exit (status 1 on problems).
   -h, --help                  Print this help and exit.
@@ -81,18 +88,28 @@ where
                 }
                 cli.command = Some(command);
             }
-            "--working-directory" => {
-                let dir = args
-                    .next()
-                    .filter(|d| !d.is_empty())
-                    .ok_or(CliError::MissingValue("--working-directory"))?;
-                cli.working_directory = Some(PathBuf::from(dir));
+            _ => {
+                // `--option value` or `--option=value`.
+                let (name, joined) = match arg.split_once('=') {
+                    Some((name, value)) => (name, Some(value.to_string())),
+                    None => (arg.as_str(), None),
+                };
+                let option = match name {
+                    "--working-directory" => "--working-directory",
+                    "--app-id" => "--app-id",
+                    "--title" => "--title",
+                    _ => return Err(CliError::UnknownOption(arg)),
+                };
+                let value = joined
+                    .or_else(|| args.next())
+                    .filter(|v| !v.is_empty())
+                    .ok_or(CliError::MissingValue(option))?;
+                match option {
+                    "--app-id" => cli.app_id = Some(value),
+                    "--title" => cli.title = Some(value),
+                    _ => cli.working_directory = Some(PathBuf::from(value)),
+                }
             }
-            other => match other.strip_prefix("--working-directory=") {
-                Some(dir) if !dir.is_empty() => cli.working_directory = Some(PathBuf::from(dir)),
-                Some(_) => return Err(CliError::MissingValue("--working-directory")),
-                None => return Err(CliError::UnknownOption(arg)),
-            },
         }
     }
     Ok(cli)
@@ -167,6 +184,24 @@ mod tests {
         let cli = parsed(&["--working-directory", "/srv", "-e", "htop"]).unwrap();
         assert_eq!(cli.working_directory, Some(PathBuf::from("/srv")));
         assert_eq!(cli.command.unwrap(), ["htop"]);
+    }
+
+    #[test]
+    fn app_id_and_title_take_a_separate_or_joined_value() {
+        let a = parsed(&["--app-id", "org.test.tui", "--title", "a = b"]).unwrap();
+        let b = parsed(&["--app-id=org.test.tui", "--title=a = b"]).unwrap();
+        assert_eq!(a.app_id.as_deref(), Some("org.test.tui"));
+        assert_eq!(a.title.as_deref(), Some("a = b"));
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn app_id_and_title_without_a_value_are_errors() {
+        for option in ["--app-id", "--title"] {
+            let missing = Err(CliError::MissingValue(option));
+            assert_eq!(parsed(&[option]), missing);
+            assert_eq!(parsed(&[&format!("{option}=")]), missing);
+        }
     }
 
     #[test]

@@ -835,7 +835,7 @@ impl SettingsWindow {
         display: OwnedDisplayHandle,
         screen: SettingsScreen,
     ) -> Result<Self, String> {
-        let attributes = icon::apply(Window::default_attributes())
+        let attributes = icon::apply(Window::default_attributes(), icon::APP_ID)
             .with_title("myTerm Settings")
             .with_inner_size(LogicalSize::new(900.0, 680.0))
             .with_min_inner_size(LogicalSize::new(760.0, 620.0));

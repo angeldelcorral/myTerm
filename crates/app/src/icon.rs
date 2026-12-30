@@ -17,7 +17,8 @@ pub fn window_icon() -> Option<Icon> {
 }
 
 /// Attach the icon and the application identifier to the window attributes.
-pub fn apply(attributes: WindowAttributes) -> WindowAttributes {
+#[cfg_attr(any(windows, target_os = "macos"), allow(unused_variables))]
+pub fn apply(attributes: WindowAttributes, app_id: &str) -> WindowAttributes {
     let attributes = attributes.with_window_icon(window_icon());
     #[cfg(all(
         unix,
@@ -27,9 +28,9 @@ pub fn apply(attributes: WindowAttributes) -> WindowAttributes {
         use winit::platform::wayland::WindowAttributesExtWayland;
         use winit::platform::x11::WindowAttributesExtX11;
         WindowAttributesExtX11::with_name(
-            WindowAttributesExtWayland::with_name(attributes, APP_ID, APP_ID),
-            APP_ID,
-            APP_ID,
+            WindowAttributesExtWayland::with_name(attributes, app_id, app_id),
+            app_id,
+            app_id,
         )
     };
     attributes

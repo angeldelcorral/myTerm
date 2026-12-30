@@ -113,6 +113,10 @@ struct App {
     first_command: Option<Vec<String>>,
     /// `--working-directory`: where the first tab starts.
     first_dir: Option<std::path::PathBuf>,
+    /// `--app-id`: identifier of the terminal window.
+    app_id: Option<String>,
+    /// `--title`: title of the terminal window, over the configured one.
+    title: Option<String>,
     /// Broadcast mode: `(active tab, tab count)` when it was switched on.
     /// It only holds while both are unchanged, so it never follows the user
     /// into another tab.
@@ -165,6 +169,8 @@ impl App {
             fatal: false,
             first_command: None,
             first_dir: None,
+            app_id: None,
+            title: None,
             broadcast: None,
             keymap,
             cursor_activity: std::time::Instant::now(),
@@ -179,8 +185,10 @@ impl App {
     }
 
     fn init(&mut self, event_loop: &ActiveEventLoop) {
-        let attributes = icon::apply(Window::default_attributes())
-            .with_title(self.config.window.title.clone())
+        let app_id = self.app_id.as_deref().unwrap_or(icon::APP_ID);
+        let title = self.title.as_ref().unwrap_or(&self.config.window.title);
+        let attributes = icon::apply(Window::default_attributes(), app_id)
+            .with_title(title.clone())
             // Needed to see through it; opaque unless the opacity is lowered.
             .with_transparent(true)
             .with_inner_size(LogicalSize::new(
@@ -1612,6 +1620,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(config, proxy);
     app.first_command = cli.command;
     app.first_dir = cli.working_directory;
+    app.app_id = cli.app_id;
+    app.title = cli.title;
     event_loop.run_app(&mut app)?;
     if app.fatal {
         std::process::exit(1);

@@ -152,6 +152,8 @@ myterm [OPTIONS] [-e COMMAND [ARGS...]]
 |--------|--------------|
 | `-e COMMAND [ARGS...]` | Run the command in the first tab instead of the shell (everything after `-e` belongs to it; `--` works the same) |
 | `--working-directory DIR` | Start the first tab in `DIR` |
+| `--app-id ID` | Set the window's Wayland `app_id` / X11 class, for window rules |
+| `--title TITLE` | Set the window title |
 | `--shortcuts` | Print every keyboard shortcut in effect and any problem with `[keys]` in `config.toml`; exit status 1 when there is one |
 | `-h`, `--help` / `-V`, `--version` | Print the usage or the version |
 
